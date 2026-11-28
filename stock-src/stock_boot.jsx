@@ -97,11 +97,13 @@ const StkIc = {
   Apps: (p) => <Icon {...p}><circle cx="6" cy="6" r="2.2" /><circle cx="18" cy="6" r="2.2" /><circle cx="6" cy="18" r="2.2" /><circle cx="18" cy="18" r="2.2" /></Icon>,
   Award: (p) => <Icon {...p}><circle cx="12" cy="8" r="6" /><path d="M15.5 13.2 17 22l-5-3-5 3 1.5-8.8" /></Icon>,
   Anchor: (p) => <Icon {...p}><circle cx="12" cy="5" r="3" /><path d="M12 22V8M5 12H2a10 10 0 0 0 20 0h-3" /></Icon>,
+  Pin: (p) => <Icon {...p}><path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" /><circle cx="12" cy="10" r="2.5" /></Icon>,
   Star: (p) => <Icon {...p}><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z" /></Icon>
 };
 
 const STK_SECTIONS = [
   { key: "dash", label: "Tableau de bord", Ic: (p) => <StkIc.Grid {...p} /> },
+  { key: "parcs", label: "Parcs", Ic: (p) => <StkIc.Pin {...p} /> },
   { key: "rapport", label: "Rapport hebdomadaire", Ic: (p) => <FileSpreadsheet {...p} /> },
   { key: "search", label: "Recherche avancée", Ic: (p) => <Search {...p} /> },
   { key: "liste", label: "Recherche par liste", Ic: (p) => <ClipboardPaste {...p} /> },

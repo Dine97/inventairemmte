@@ -164,12 +164,12 @@ async function dashboard(ref?: string) {
 
 async function parcsMeta() {
   const [parcs, agr] = await Promise.all([
-    sb.from("parcs").select("id,name,type,zone,photo_path").is("deleted_at", null),
+    sb.from("parcs").select("id,name,type,zone,photo_path,gps_lat,gps_lng,suivi_hebdo").is("deleted_at", null),
     sb.from("parc_agrements").select("parc_id,date_echeance").is("deleted_at", null),
   ]);
   const last: Record<string, string> = {};
   for (const a of must(agr) as any[]) if (!last[a.parc_id] || a.date_echeance > last[a.parc_id]) last[a.parc_id] = a.date_echeance;
-  return (must(parcs) as any[]).map((x) => ({ id: x.id, name: x.name, type: x.type, zone: x.zone, photo: !!x.photo_path, agrement: last[x.id] || null }));
+  return (must(parcs) as any[]).map((x) => ({ id: x.id, name: x.name, type: x.type, zone: x.zone, photo: !!x.photo_path, agrement: last[x.id] || null, lat: x.gps_lat, lng: x.gps_lng, hebdo: x.suivi_hebdo !== false }));
 }
 async function parcsUpload(parcId: number, kind: string, b64: string, name: string, type: string) {
   if (!b64) throw new ApiError("FICHIER_MANQUANT");
@@ -572,6 +572,48 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
   async postes_list(_p, who) {
     adminOnly(who);
     return must(await sb.from("stock_postes").select("*").order("at", { ascending: false }).limit(500));
+  },
+  // 6.22 : registres MMTE (liste lue par l'extension, correspondance avec nos parcs, totaux par onglet)
+  async mmte_registres() {
+    return must(await sb.from("mmte_registres").select("*").order("company_name"));
+  },
+  async mmte_registres_save(p, who) {
+    agentOnly(who);
+    const cut = (x: unknown, n: number) => (x == null ? null : String(x).slice(0, n));
+    const list = (Array.isArray(p.registres) ? p.registres : []).slice(0, 300).filter((r: any) => r && r.company_id && r.company_name);
+    if (!list.length) throw new ApiError("DONNEES_INCOMPLETES");
+    const cur = must(await sb.from("mmte_registres").select("company_id,parc_id,lien_auto")) as any[];
+    const byId: Record<string, any> = {}; cur.forEach((c) => (byId[c.company_id] = c));
+    const rows = list.map((r: any) => {
+      const id = cut(r.company_id, 20)!;
+      const old = byId[id];
+      // la correspondance proposée par l'application n'écrase jamais un choix fait à la main
+      const parc_id = old && !old.lien_auto ? old.parc_id : (r.parc_id ? Number(r.parc_id) : old ? old.parc_id : null);
+      return { company_id: id, company_number: cut(r.company_number, 40), company_type: cut(r.company_type, 30), company_name: cut(r.company_name, 120)!, company_stmtcode: cut(r.company_stmtcode, 40), company_wbfont: cut(r.company_wbfont, 40), parc_id, lien_auto: old ? old.lien_auto : true, vu_at: new Date().toISOString() };
+    });
+    must(await sb.from("mmte_registres").upsert(rows, { onConflict: "company_id" }));
+    return { ok: true, n: rows.length };
+  },
+  async mmte_totaux_save(p, who) {
+    agentOnly(who);
+    const list = (Array.isArray(p.items) ? p.items : []).slice(0, 300).filter((x: any) => x && x.company_id && x.totaux && typeof x.totaux === "object");
+    const now = new Date().toISOString(), jour = today();
+    for (const x of list) {
+      const t: Record<string, number> = {};
+      for (const [k, v] of Object.entries(x.totaux)) if (/^[a-z_]{3,20}$/.test(k) && Number.isFinite(Number(v))) t[k] = Number(v);
+      const cur = must(await sb.from("mmte_registres").select("totaux").eq("company_id", String(x.company_id)).maybeSingle()) as any;
+      const merged = { ...((cur && cur.totaux) || {}), ...t };
+      must(await sb.from("mmte_registres").update({ totaux: merged, totaux_at: now, totaux_by: who.name }).eq("company_id", String(x.company_id)));
+      must(await sb.from("mmte_registres_hist").upsert({ company_id: String(x.company_id), jour, totaux: merged }, { onConflict: "company_id,jour" }));
+    }
+    return { ok: true, n: list.length };
+  },
+  async mmte_registre_link(p, who) {
+    adminOnly(who);
+    const parc_id = p.parc_id ? Number(p.parc_id) : null;
+    must(await sb.from("mmte_registres").update({ parc_id, lien_auto: false }).eq("company_id", String(p.company_id)));
+    await audit(who, "parametre", "mmte", p.company_id, `Registre MMTE ${p.company_name || p.company_id} relié au parc ${p.parc_name || parc_id || "(aucun)"}`);
+    return { ok: true };
   },
   // ---- Filtres de recherche enregistrés ----
   async filters_list(_p, who) {
