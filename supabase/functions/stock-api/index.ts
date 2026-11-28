@@ -244,7 +244,36 @@ async function specsEnrich(maxVins: number) {
   return { done, failed, remaining };
 }
 
+// 6.25 : un ou plusieurs manifestes du CVQ (lus dans MMTE par l'extension) passés à stock_ptu_cvq, l'un après l'autre
+async function ptuCvqRun(items: any[], by: { uid: string; name: string }, initial: boolean) {
+  const cut = (x: unknown, n: number) => (x == null ? "" : String(x).trim().slice(0, n));
+  const out: any[] = [];
+  for (const m of items.slice(0, 40)) {
+    if (!m || !m.ptu_id || !m.numero) continue;
+    const payload = {
+      ptu_id: Number(m.ptu_id), numero: cut(m.numero, 40), navire: cut(m.navire, 80), date: isoDate(m.date) ? m.date : null, mmte_id: Number(m.mmte_id) || null,
+      totaux: m.totaux && typeof m.totaux === "object" ? m.totaux : null, initial: initial || m.initial === true,
+      cvq: (Array.isArray(m.cvq) ? m.cvq : []).slice(0, 6000).map((r: any) => ({ chassis: cut(r.chassis, 40), besc: cut(r.besc, 30), description: cut(r.description, 160), poids: cut(r.poids, 12), date: isoDate(r.date) ? r.date : null })),
+      demandes: (Array.isArray(m.demandes) ? m.demandes : []).slice(0, 8000).map((c: unknown) => cut(c, 60)),
+      enleves: (Array.isArray(m.enleves) ? m.enleves : []).slice(0, 6000).map((c: unknown) => cut(c, 60)),
+      by_uid: by.uid, by_name: by.name,
+    };
+    try { out.push({ numero: payload.numero, ...(must(await sb.rpc("stock_ptu_cvq", { p: payload })) as any) }); }
+    catch (e) { out.push({ numero: payload.numero, erreur: String((e as any)?.message || e).slice(0, 120) }); }
+  }
+  return out;
+}
 const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
+  async ptu_cvq_save(p, who) {
+    await can(who, "manifestes");
+    const r = await ptuCvqRun(Array.isArray(p.items) ? p.items : [], { uid: who.uid, name: who.name + " (CVQ MMTE)" }, false);
+    const n = r.reduce((a: any, x: any) => ({ e: a.e + (x.entrees || 0), d: a.d + (x.demandes || 0), s: a.s + (x.enleves || 0) }), { e: 0, d: 0, s: 0 });
+    if (n.e + n.d + n.s) await audit(who, "ptu_cvq", "parc", null, `CVQ MMTE : ${r.length} manifeste(s), ${n.e} entrée(s), ${n.d} départ(s) avec demande, ${n.s} enlèvement(s) direct(s)`);
+    return r;
+  },
+  async ptu_cvq_state() {
+    return must(await sb.from("ptu_manifestes").select("id,ptu_id,numero,navire,date_arrivee,nb,source,mmte_id,mmte_totaux,cvq_at").eq("source", "cvq").is("cancelled_at", null).order("date_arrivee", { ascending: false }).limit(2000));
+  },
   async me(_p, who) { return who; },
 
   async bootstrap(p, who) {
@@ -1115,7 +1144,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     adminOnly(who);
     const m = must(await sb.from("ptu_manifestes").select("*").eq("id", Number(p.id)).maybeSingle()) as any;
     if (!m || m.cancelled_at) throw new ApiError("MANIFESTE_INTROUVABLE");
-    const ids = (must(await sb.from("stock_moves").select("id").eq("batch_id", m.batch_id).is("cancelled_at", null)) as any[]).map((x) => x.id);
+    const ids = (must(await sb.from("stock_moves").select("id").or(`batch_id.eq.${Number(m.batch_id) || 0},ptu_manifeste_id.eq.${m.id}`).is("cancelled_at", null)) as any[]).map((x) => x.id);
     if (ids.length) must(await sb.rpc("stock_cancel_moves", { p_ids: ids, p_reason: String(p.reason || "Manifeste annulé"), p_by: who.name, p_restore: false }));
     must(await sb.from("ptu_manifestes").update({ cancelled_at: new Date().toISOString(), cancelled_by: who.name }).eq("id", m.id));
     await audit(who, "manifeste_ptu_annule", "parc", m.ptu_id, `Manifeste ${m.numero} annulé : ${p.reason || ""}`);
@@ -1300,6 +1329,12 @@ Deno.serve(async (req) => {
       const k = (must(await sb.from("stock_secrets").select("value").eq("key", "cron").maybeSingle()) as any)?.value;
       if (!k || body.key !== k) throw new ApiError("NON_AUTORISE", 403);
       return json({ ok: true, data: await specsEnrich(300) });
+    }
+    // 6.25 : chargement initial des PTU depuis le CVQ de MMTE, protégé par une clé temporaire gardée dans la base (supprimée après usage)
+    if (body.action === "ptu_cvq_intake") {
+      const k = (must(await sb.from("stock_secrets").select("value").eq("key", "cvq_intake").maybeSingle()) as any)?.value;
+      if (!k || String(k).length < 24 || body.key !== k) throw new ApiError("NON_AUTORISE", 403);
+      return json({ ok: true, data: await ptuCvqRun(Array.isArray(body.items) ? body.items : [], { uid: "cvq", name: "CVQ MMTE (chargement initial)" }, true) });
     }
     const who = await identify(req, body.token);
     const a = String(body.action || "");
