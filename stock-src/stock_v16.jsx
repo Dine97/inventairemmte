@@ -161,10 +161,10 @@ function StkPfRegStatus({ ver, lastRead, canRead, onRead, onLinks }) {
   </span>;
 }
 
-function StkParcMmteLine({ r, fmt }) {
+function StkParcMmteLine({ r, fmt, onOpen }) {
   if (!r.mmte) return null;
   const e = r.mmte.total - r.n;
-  return <div className="mt-2 rounded-lg bg-[#F3F0FF] text-[#3C3489] px-2.5 py-1.5 text-[12px] font-semibold flex flex-wrap items-center gap-x-1.5" title={r.mmte.noms.join(" + ")} data-testid="parc-mmte-line">
+  return <div onClick={(ev) => { if (onOpen) { ev.stopPropagation(); onOpen(); } }} className="cursor-pointer hover:ring-2 hover:ring-[#C9C3F0] mt-2 rounded-lg bg-[#F3F0FF] text-[#3C3489] px-2.5 py-1.5 text-[12px] font-semibold flex flex-wrap items-center gap-x-1.5" title={r.mmte.noms.join(" + ")} data-testid="parc-mmte-line">
     <span className="bg-[#3C3489] text-white rounded px-1.5 text-[10px] font-extrabold">MMTE</span>
     Registre : <b>{fmt(r.mmte.total)}</b> en stock <span className="text-[#5B5694]">· nos stocks {fmt(r.n)} · écart {e > 0 ? "+" : ""}{fmt(e)}</span>
     {r.mmte.at && <span className="ml-auto text-[10.5px] text-[#8A86B8]">lu le {new Date(r.mmte.at).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}</span>}
@@ -187,7 +187,7 @@ function StkParcCard({ r, openParc, fmt }) {
       {(r.cau.code === "bientot" || r.cau.code === "expire") && <StkBadge tone="bg-[#EAF1FA] text-[#123A66] border-[#C9DBEF]">Caution : {r.cau.text.toLowerCase()}</StkBadge>}
       {r.type === "divers" && <StkDiversBadge />}
     </div>
-    <StkParcMmteLine r={r} fmt={fmt} />
+    <StkParcMmteLine r={r} fmt={fmt} onOpen={() => openParc(r.parc_id, "registre")} />
     <div className="grid grid-cols-3 gap-2 mt-2.5 pt-2 border-t border-dashed border-[#E1EAF4] text-[11px] text-slate-500">
       <div>Caution<b className={`block text-[12px] ${r.cau.code === "bientot" || r.cau.code === "expire" ? "text-amber-700" : "text-[#0B1F38]"}`}>{r.meta.agrement ? stkFmt(r.meta.agrement) : "—"}</b></div>
       <div>Bientôt en dépôt<b className="block text-[12px] text-[#0B1F38]">{fmt(r.bientot)}</b></div>

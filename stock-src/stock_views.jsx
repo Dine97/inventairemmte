@@ -248,6 +248,7 @@ function StkParc({ parcId, initialTab }) {
   if (groups.sans_date.length) tabs.push({ key: "sans_date", label: "Sans date", count: groups.sans_date.length });
   if (!atDate) tabs.push({ key: "regulariser", label: "À régulariser", count: regN, warn: !!regN });
   if (!atDate && isPtu && !stkCfgExtra(C.settings).hidden.includes("ptu")) tabs.push({ key: "manifestes", label: "Manifestes" });
+  if (!atDate && !isPtu) tabs.push({ key: "registre", label: "Registre MMTE" });
   if (!atDate) tabs.push({ key: "identite", label: "Identité" });
   if (!atDate) tabs.push({ key: "periode", label: "Entrées / sorties" }, { key: "semaines", label: "Par semaine" }, { key: "transferts", label: "Transferts" }, { key: "evolution", label: "Évolution" }, { key: "inventaire", label: "Contrôle inventaire" }, { key: "imports", label: "Imports" });
   const list = tab === "tous" ? rows : groups[tab] || [];
@@ -278,7 +279,7 @@ function StkParc({ parcId, initialTab }) {
       <StkKpi label="En dépôt" value={groups.depot.length} tone="rose" onClick={() => setTab("depot")} />
     </div>
     <StkTabs tabs={tabs} value={tab} onChange={setTab} />
-    {tab === "identite" ? <StkParcIdentity parcId={parcId} parcName={info.parc} /> : tab === "manifestes" ? <StkPtu ptuId={parcId} /> : tab === "regulariser" ? <StkRegulariser parcId={parcId} parcName={info.parc} onChanged={loadReg} extra={vinRows} /> : tab === "periode" ? <StkPeriod parcId={parcId} parcName={info.parc} /> : tab === "semaines" ? <StkWeeks parcId={parcId} /> : tab === "transferts" ? <StkTransfers parcId={parcId} /> : tab === "imports" ? <StkImportsList parcId={parcId} /> : tab === "evolution" ? <StkEvolution parcId={parcId} title={`Évolution du stock — ${info.parc}`} /> : tab === "inventaire" ? <StkInventoryCheck parcName={info.parc} /> :
+    {tab === "identite" ? <StkParcIdentity parcId={parcId} parcName={info.parc} /> : tab === "registre" ? <StkParcRegistre parcId={parcId} parcName={info.parc} ourRows={data ? data.rows : null} /> : tab === "manifestes" ? <StkPtu ptuId={parcId} /> : tab === "regulariser" ? <StkRegulariser parcId={parcId} parcName={info.parc} onChanged={loadReg} extra={vinRows} /> : tab === "periode" ? <StkPeriod parcId={parcId} parcName={info.parc} /> : tab === "semaines" ? <StkWeeks parcId={parcId} /> : tab === "transferts" ? <StkTransfers parcId={parcId} /> : tab === "imports" ? <StkImportsList parcId={parcId} /> : tab === "evolution" ? <StkEvolution parcId={parcId} title={`Évolution du stock — ${info.parc}`} /> : tab === "inventaire" ? <StkInventoryCheck parcName={info.parc} /> :
       <StkCard className="p-4 md:p-5">
         <div className="flex flex-wrap gap-2 items-center mb-3">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer : châssis, marque, navire..." className={`${stkInput} flex-1 min-w-[200px]`} />
