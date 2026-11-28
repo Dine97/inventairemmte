@@ -1,10 +1,14 @@
 // Pont entre l'application Inventaire MMTE et l'extension (messages de la page uniquement)
+// Réinjecté à l'installation ou à la mise à jour : seul le pont le plus récent répond (« génération »).
 (() => {
   const V = chrome.runtime.getManifest().version;
+  const GEN = Math.random().toString(36).slice(2);
   document.documentElement.setAttribute("data-bc-recherche", V);
-  const OPS = new Set(["ping", "search", "open", "close", "retry_direct"]);
+  document.documentElement.setAttribute("data-bc-gen", GEN);
+  const OPS = new Set(["ping", "search", "open", "close", "retry_direct", "status"]);
   window.addEventListener("message", (e) => {
     if (e.source !== window || !e.data || e.data.bcr !== "req" || !OPS.has(e.data.op)) return;
+    if (document.documentElement.getAttribute("data-bc-gen") !== GEN) return; // un pont plus récent a pris le relais
     const { id, op, args } = e.data;
     try {
       chrome.runtime.sendMessage({ op, args }, (res) => {

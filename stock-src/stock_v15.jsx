@@ -31,7 +31,7 @@ const STK_PF_ETAT = {
   non_connecte: ["Non connecté", "bg-amber-50 text-amber-900 border-amber-300"],
   page_indisponible: ["Page indisponible", "bg-rose-50 text-rose-800 border-rose-200"],
   erreur: ["Erreur", "bg-rose-50 text-rose-800 border-rose-200"],
-  attente: ["En attente", "bg-slate-50 text-slate-500 border-slate-200"],
+  attente: ["À chercher à la main", "bg-slate-50 text-slate-500 border-slate-200"],
   encours: ["Recherche…", "bg-sky-50 text-sky-800 border-sky-200"],
   file: ["En file", "bg-slate-50 text-slate-500 border-slate-200"],
 };
@@ -125,6 +125,164 @@ function StkPfMode() {
   </span>;
 }
 
+
+// ---------------- Assistant d'installation de l'extension (6.21) ----------------
+const STK_EXT_LATEST = "@@EXT_VERSION@@";
+const STK_EXT_ZIP = "extension/recherche-mmte-guce.zip";
+const stkVerLt = (a, b) => { const x = String(a || "0").split(".").map(Number), y = String(b || "0").split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
+function stkPfBrowser() {
+  const ua = navigator.userAgent || "";
+  const mobile = /Android|iPhone|iPad|Mobile/i.test(ua);
+  const edge = /Edg\//.test(ua), opera = /OPR\//.test(ua), firefox = /Firefox\//.test(ua), chrome = /Chrome\//.test(ua) && !edge && !opera;
+  const safari = /Safari\//.test(ua) && !/Chrome|Chromium|Edg/.test(ua);
+  const v = (re) => ((re.exec(ua) || [])[1] || "");
+  const nom = edge ? `Microsoft Edge ${v(/Edg\/(\d+)/)}` : opera ? `Opera ${v(/OPR\/(\d+)/)}` : chrome ? `Google Chrome ${v(/Chrome\/(\d+)/)}` : firefox ? `Firefox ${v(/Firefox\/(\d+)/)}` : safari ? "Safari" : "Navigateur inconnu";
+  const sys = /Windows/.test(ua) ? "Windows" : /Mac OS/.test(ua) ? "macOS" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : /Linux/.test(ua) ? "Linux" : "";
+  return { nom, sys, mobile, edge, ok: !mobile && (chrome || edge), chromium: !mobile && (chrome || edge || opera) };
+}
+function stkPosteId() {
+  try { let id = localStorage.getItem("bc_poste_id"); if (!id) { id = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); localStorage.setItem("bc_poste_id", id); } return id; } catch (e) { return null; }
+}
+const STK_CNX = {
+  connecte: ["Connecté", "bg-emerald-50 text-emerald-800 border-emerald-200"],
+  non_connecte: ["Non connecté", "bg-amber-50 text-amber-900 border-amber-300"],
+  page_indisponible: ["Site indisponible", "bg-rose-50 text-rose-800 border-rose-200"],
+  erreur: ["Erreur", "bg-rose-50 text-rose-800 border-rose-200"],
+};
+function stkPfCopy(text, toast) {
+  const done = () => toast && toast(`« ${text} » copié`);
+  try { navigator.clipboard.writeText(text).then(done, () => { window.prompt("Copiez ce texte :", text); }); } catch (e) { window.prompt("Copiez ce texte :", text); }
+}
+const STK_PF_SITE_URL = { mmte: "https://mmte.benincontrol.com/roulant/chassis", guce: "https://guce.gouv.bj/emovement/gen/genHandlingUnit/list" };
+
+function StkPfStep({ n, ok, warn, title, sub, children, right, tid }) {
+  return <div className="flex gap-3 py-3 border-t border-[#E1EAF4] first:border-t-0" data-testid={tid}>
+    <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-xs font-extrabold ${ok ? "bg-emerald-100 text-emerald-800" : warn ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-500"}`}>{ok ? <StkIc.Check size={15} /> : n}</div>
+    <div className="flex-1 min-w-0"><div className="font-bold text-[#0B1F38] text-sm">{title}</div>{sub && <div className="text-[13px] text-slate-500">{sub}</div>}{children}</div>
+    {right && <div className="shrink-0 flex items-start gap-1.5">{right}</div>}
+  </div>;
+}
+
+function StkPfSetup({ ver, me, toast }) {
+  const B = useMemo(stkPfBrowser, []);
+  const [st, setSt] = useState(null); // état des connexions renvoyé par l'extension
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [edgeGuide, setEdgeGuide] = useState(B.edge);
+  const last = useRef(0);
+  const check = (force) => {
+    if (!stkBcrVersion() || busy) return;
+    if (!force && Date.now() - last.current < 20000) return;
+    last.current = Date.now();
+    setBusy(true);
+    stkBcrCall("status", {}, 70000).then((d) => {
+      setSt(d); STK_BCR.mode = d.mode; window.dispatchEvent(new Event("stk-bcr"));
+      // déclaration du poste (liste « Postes équipés » de l'administrateur), au plus une fois par heure sauf changement
+      const id = stkPosteId();
+      const sig = [stkBcrVersion(), d.mmte && d.mmte.etat, d.guce && d.guce.etat, JSON.stringify(d.mode)].join("|");
+      let prev = {}; try { prev = JSON.parse(localStorage.getItem("bc_poste_rep") || "{}"); } catch (e) {}
+      if (id && (prev.sig !== sig || Date.now() - (prev.at || 0) > 3600e3)) {
+        stkCall("poste_report", { device_id: id, ext_version: stkBcrVersion(), navigateur: B.nom, systeme: B.sys, mode: d.mode, mmte: d.mmte && d.mmte.etat, guce: d.guce && d.guce.etat, detail: { mmte: d.mmte && (d.mmte.detail || d.mmte.via), guce: d.guce && (d.guce.detail || d.guce.via) } })
+          .then(() => { try { localStorage.setItem("bc_poste_rep", JSON.stringify({ sig, at: Date.now() })); } catch (e) {} }).catch(() => {});
+      }
+    }).catch(() => {}).finally(() => setBusy(false));
+  };
+  // retour sur l'onglet (après l'installation ou une connexion) : l'extension et les connexions sont revérifiées
+  useEffect(() => {
+    const f = () => {
+      if (document.visibilityState === "hidden") return;
+      stkBcrCall("ping", {}, 2500).then((d) => { STK_BCR.version = d.version; STK_BCR.mode = d.mode; window.dispatchEvent(new Event("stk-bcr")); }).catch(() => {});
+      setTimeout(() => check(false), 300);
+    };
+    window.addEventListener("focus", f); document.addEventListener("visibilitychange", f);
+    return () => { window.removeEventListener("focus", f); document.removeEventListener("visibilitychange", f); };
+  }, []);
+  useEffect(() => { if (ver) check(true); }, [ver]);
+  const old = ver && stkVerLt(ver, STK_EXT_LATEST);
+  const cnx = (k) => (st && st[k]) || null;
+  const ready = B.ok && ver && !old && cnx("mmte") && cnx("mmte").etat === "connecte" && cnx("guce") && cnx("guce").etat === "connecte";
+  const done = [B.ok, !!ver && !old, cnx("mmte") && cnx("mmte").etat === "connecte", cnx("guce") && cnx("guce").etat === "connecte"].filter(Boolean).length;
+  const dl = <a className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#123A66] text-white text-sm font-bold hover:bg-[#0B1F38]" href={`${STK_EXT_ZIP}?v=${STK_EXT_LATEST}`} download={`recherche-mmte-guce-${STK_EXT_LATEST}.zip`} data-testid="bcr-dl">Télécharger l'extension (v{STK_EXT_LATEST})</a>;
+  const addr = edgeGuide ? "edge://extensions" : "chrome://extensions";
+  const siteBtn = (k) => <a className="inline-flex items-center px-2.5 py-1 rounded-lg border border-[#C9D8EA] bg-white text-xs font-bold text-[#123A66] hover:bg-[#F1F6FC]" href={STK_PF_SITE_URL[k]} target="_blank" rel="noopener">Ouvrir {k === "mmte" ? "MMTE" : "le GUCE"}</a>;
+  const cnxStep = (k, n) => {
+    const c = cnx(k), nom = k === "mmte" ? "MMTE" : "au GUCE";
+    const e = c && STK_CNX[c.etat];
+    return <StkPfStep n={n} tid={`bcr-step-${k}`} ok={c && c.etat === "connecte"} warn={c && c.etat !== "connecte"} title={`Se connecter ${k === "mmte" ? "à MMTE" : "au GUCE"}`}
+      sub={!ver ? "Vérifié automatiquement une fois l'extension installée." : busy && !c ? "Vérification…" : !c ? "Pas encore vérifié." : c.etat === "connecte" ? `Connecté${c.via === "onglet" ? " (via votre onglet ouvert)" : ""} — vérifié à ${new Date(st.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` : c.etat === "non_connecte" ? `Ouvrez ${k === "mmte" ? "MMTE" : "le GUCE"}, connectez-vous, puis revenez ici.` : (c.message || "Le site ne répond pas pour l'instant.")}
+      right={<>{e && <StkBadge tone={e[1]}>{e[0]}</StkBadge>}{siteBtn(k)}</>} />;
+  };
+  if (ready && !open) return <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="bcr-ok">
+    <StkBadge tone="bg-emerald-50 text-emerald-800 border-emerald-200">Poste prêt · extension v{ver}</StkBadge>
+    <StkPfMode />
+    <span className="flex-1" />
+    <button className="text-xs underline font-bold text-[#1B4F8C]" onClick={() => check(true)}>{busy ? "Vérification…" : "Revérifier"}</button>
+    <button className="text-xs underline font-bold text-[#1B4F8C]" onClick={() => setOpen(true)} data-testid="bcr-revoir">Revoir l'installation</button>
+  </div>;
+  return <div className="rounded-2xl border border-amber-300 bg-[#FFFBF2] p-4" data-testid={ver ? "bcr-ok" : "bcr-absente"}>
+    <div className="flex items-center gap-2"><div className="font-extrabold text-[#0B1F38] flex-1">{ready ? "Poste prêt" : "Préparer ce poste pour la recherche MMTE et GUCE"}</div>
+      <span className="text-xs text-slate-500">{done} étape{done > 1 ? "s" : ""} sur 4 terminée{done > 1 ? "s" : ""}</span>{ready && <button className="text-xs underline font-bold text-[#1B4F8C]" onClick={() => setOpen(false)}>Réduire</button>}</div>
+    {!ver && <div className="text-[13px] text-slate-600 mt-0.5">En attendant, la recherche donne nos stocks, et chaque ligne a des boutons pour chercher à la main dans MMTE et le GUCE.</div>}
+    <div className="mt-2 bg-white rounded-xl border border-[#E1EAF4] px-3">
+      <StkPfStep n={1} tid="bcr-step-nav" ok={B.ok} warn={!B.ok} title="Navigateur compatible" sub={B.ok ? `${B.nom}${B.sys ? " sur " + B.sys : ""}` : B.mobile ? "Sur téléphone ou tablette, l'extension ne peut pas être installée : utilisez un ordinateur avec Google Chrome ou Microsoft Edge." : `${B.nom} : l'extension fonctionne avec Google Chrome ou Microsoft Edge. Ouvrez l'application dans l'un des deux.`} />
+      <StkPfStep n={2} tid="bcr-step-ext" ok={!!ver && !old} warn={!ver || old} title={old ? "Mettre à jour l'extension" : "Installer l'extension « Recherche MMTE et GUCE »"}
+        sub={ver && !old ? `Installée · v${ver}${STK_BCR.mode ? "" : ""}` : old ? `Version installée : v${ver} — version disponible : v${STK_EXT_LATEST}.` : "Une seule fois par ordinateur, environ 2 minutes."}
+        right={ver && !old ? <StkPfMode /> : null}>
+        {(!ver || old) && B.chromium && <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">{dl}
+            <button className="px-3 py-1.5 rounded-xl border border-[#C9D8EA] bg-white text-sm font-bold text-[#123A66] hover:bg-[#F1F6FC]" onClick={() => stkPfCopy(addr, toast)} data-testid="bcr-copy-addr">Copier {addr}</button>
+            <button className="text-xs underline text-[#1B4F8C] font-bold" onClick={() => setEdgeGuide(!edgeGuide)}>{edgeGuide ? "Guide pour Google Chrome" : "Guide pour Microsoft Edge"}</button></div>
+          {old ? <ol className="list-decimal pl-5 text-[13px] text-slate-700 space-y-1" data-testid="bcr-guide">
+            <li>Dézippez le fichier téléchargé <b>par-dessus</b> le dossier actuel de l'extension (mêmes fichiers, même endroit ; acceptez de remplacer).</li>
+            <li>Collez <code>{addr}</code> dans la barre d'adresse, puis Entrée.</li>
+            <li>Sur la carte « Bénin Control — Recherche MMTE et GUCE », cliquez sur la flèche <b>Actualiser</b>.</li>
+            <li>Revenez sur cet onglet : l'étape passe au vert d'elle-même.</li></ol>
+          : <ol className="list-decimal pl-5 text-[13px] text-slate-700 space-y-2" data-testid="bcr-guide">
+            <li>Ouvrez le fichier téléchargé et extrayez-le dans un dossier que vous garderez, <b>hors de OneDrive</b> — par exemple <code>C:\BeninControl\extension-recherche</code>. Le dossier doit contenir directement <code>manifest.json</code>.</li>
+            <li>Collez <code>{addr}</code> dans la barre d'adresse (bouton « Copier » ci-dessus), puis Entrée.</li>
+            <li>Activez <b>{edgeGuide ? "« Mode développeur » (en bas à gauche)" : "« Mode développeur » (en haut à droite)"}</b>.<StkPfShot src={edgeGuide ? null : "extension/guide-1.png"} alt="Mode développeur" /></li>
+            <li>Cliquez sur <b>« Charger l'extension non empaquetée »</b>{edgeGuide ? " (« Charger l'élément décompressé » dans Edge)" : ""} et choisissez le dossier extrait.<StkPfShot src={edgeGuide ? null : "extension/guide-2.png"} alt="Charger l'extension non empaquetée" /></li>
+            <li>L'extension apparaît dans la liste. Revenez sur cet onglet : l'étape passe au vert d'elle-même, sans actualiser.<StkPfShot src={edgeGuide ? null : "extension/guide-3.png"} alt="Extension installée" /></li>
+          </ol>}
+          <div className="text-[12px] text-slate-500">Si votre ordinateur interdit le mode développeur (poste géré par la DSI), demandez à la DSI d'installer l'extension ; en attendant, utilisez les boutons « Copier », « MMTE » et « GUCE » de chaque ligne.</div>
+        </div>}
+      </StkPfStep>
+      {cnxStep("mmte", 3)}
+      {cnxStep("guce", 4)}
+    </div>
+    {ver && <div className="mt-2 flex items-center gap-2 text-xs"><button className="underline font-bold text-[#1B4F8C]" onClick={() => check(true)} data-testid="bcr-verifier">{busy ? "Vérification…" : "Vérifier maintenant"}</button><span className="text-slate-500">Conseil : gardez un onglet MMTE et un onglet GUCE ouverts dans ce navigateur.</span></div>}
+  </div>;
+}
+function StkPfShot({ src, alt }) {
+  const [big, setBig] = useState(false);
+  if (!src) return null;
+  return <img src={src} alt={alt} onClick={() => setBig(!big)} title="Cliquer pour agrandir" className={`block mt-1.5 rounded-lg border border-[#E1EAF4] cursor-zoom-in ${big ? "max-w-full" : "max-w-[520px]"}`} onError={(e) => (e.currentTarget.style.display = "none")} />;
+}
+
+// ---------------- Postes équipés (administrateur) ----------------
+function StkPfPostes() {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState("");
+  const load = () => stkCall("postes_list", {}).then(setRows, (e) => setErr(typeof stkErrText === "function" ? stkErrText(e) : String(e.message || e)));
+  useEffect(() => { load(); }, []);
+  const tone = (e) => (STK_CNX[e] || ["—", "bg-slate-50 text-slate-500 border-slate-200"]);
+  const cols = [
+    { key: "name", label: "Utilisateur", render: (r) => <b className="text-[#0B1F38]">{r.name || r.uid}</b> },
+    { key: "navigateur", label: "Navigateur", render: (r) => <span>{r.navigateur}<span className="block text-[11px] text-slate-500">{r.systeme}</span></span> },
+    { key: "ext_version", label: "Extension", render: (r) => <span className="whitespace-nowrap">v{r.ext_version}{stkVerLt(r.ext_version, STK_EXT_LATEST) && <StkBadge tone="bg-amber-50 text-amber-900 border-amber-300">à mettre à jour</StkBadge>}</span> },
+    { key: "mode", label: "Mode", sort: (r) => JSON.stringify(r.mode || {}), render: (r) => { const m = r.mode || {}; const lab = { direct: "sans fenêtre", onglet: "onglet", fenetre: "fenêtre", tab: "fenêtre" }; return <span className="text-[12px]">MMTE : {lab[m.mmte] || "—"}<br />GUCE : {lab[m.guce] || "—"}</span>; } },
+    { key: "mmte", label: "MMTE", render: (r) => <StkBadge tone={tone(r.mmte)[1]}>{tone(r.mmte)[0]}</StkBadge> },
+    { key: "guce", label: "GUCE", render: (r) => <StkBadge tone={tone(r.guce)[1]}>{tone(r.guce)[0]}</StkBadge> },
+    { key: "at", label: "Dernier contrôle", render: (r) => <span className="whitespace-nowrap">{new Date(r.at).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span> },
+  ];
+  const nb = (rows || []).length, ok = (rows || []).filter((r) => !stkVerLt(r.ext_version, STK_EXT_LATEST) && r.mmte === "connecte" && r.guce === "connecte").length;
+  return <StkCard className="p-4 md:p-5 space-y-3 mt-4" data-testid="bcr-postes">
+    <div className="flex items-center gap-2"><div className="font-bold text-[#0B1F38] flex-1">Postes équipés de l'extension ({nb}{nb ? ` · ${ok} prêt${ok > 1 ? "s" : ""}` : ""})</div><StkBtn small onClick={load}>Actualiser</StkBtn></div>
+    <div className="text-xs text-slate-500">Un poste = un navigateur sur un ordinateur. Il se déclare quand l'écran « Recherche MMTE / GUCE » y est ouvert avec l'extension. Visible par les administrateurs seulement.</div>
+    {err ? <StkMsg tone="err">{err}</StkMsg> : !rows ? <div className="text-sm text-slate-500">Chargement…</div> : <StkTable columns={cols} rows={rows} rowKey={(r) => r.device_id} empty="Aucun poste équipé pour l'instant." />}
+  </StkCard>;
+}
+
 function StkPlatformSearch() {
   const C = React.useContext(StkCtx);
   const { openVehicle, toast } = C;
@@ -161,7 +319,11 @@ function StkPlatformSearch() {
     { key: "stock", label: "Nos stocks", sort: (r) => (r.stock && r.stock.parc) || "", render: (r) => stockCell(r.stock) },
     { key: "mmte", label: "MMTE", sort: (r) => (r.mmte && r.mmte.etat) || "", render: (r) => <div className="max-w-[340px]"><StkPfBadge r={r.mmte} /><div className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{stkMmteLast(r.mmte) || (r.mmte && r.mmte.message) || ""}</div></div> },
     { key: "guce", label: "GUCE", sort: (r) => (r.guce && r.guce.etat) || "", render: (r) => <div className="max-w-[300px]"><StkPfBadge r={r.guce} /><div className="text-[11px] text-slate-600 mt-0.5">{stkGuceLast(r.guce) || (r.guce && r.guce.message) || ""}</div></div> },
-    { key: "act", label: "", sortable: false, render: (r) => <StkBtn small kind={sel === r.chassis ? "primary" : undefined} onClick={(e) => { e.stopPropagation(); setSel(sel === r.chassis ? null : r.chassis); }}>{sel === r.chassis ? "Fermer" : "Détails"}</StkBtn> },
+    { key: "act", label: "", sortable: false, render: (r) => <span className="flex items-center gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+      <button className="px-2 py-1 rounded-lg border border-[#C9D8EA] bg-white text-[11px] font-bold text-[#123A66] hover:bg-[#F1F6FC]" title="Copier le châssis" onClick={() => stkPfCopy(r.chassis, toast)} data-testid="bcr-copy">Copier</button>
+      <a className="px-2 py-1 rounded-lg border border-[#C9D8EA] bg-white text-[11px] font-bold text-[#123A66] hover:bg-[#F1F6FC]" href={STK_PF_SITE_URL.mmte} target="_blank" rel="noopener" title="Ouvrir la recherche de châssis MMTE (collez le châssis)" onClick={() => stkPfCopy(r.chassis)}>MMTE ↗</a>
+      <a className="px-2 py-1 rounded-lg border border-[#C9D8EA] bg-white text-[11px] font-bold text-[#123A66] hover:bg-[#F1F6FC]" href={STK_PF_SITE_URL.guce} target="_blank" rel="noopener" title="Ouvrir la recherche d'unités de manutention du GUCE (collez le châssis)" onClick={() => stkPfCopy(r.chassis)}>GUCE ↗</a>
+      <StkBtn small kind={sel === r.chassis ? "primary" : undefined} onClick={() => setSel(sel === r.chassis ? null : r.chassis)}>{sel === r.chassis ? "Fermer" : "Détails"}</StkBtn></span> },
   ];
   const exportX = () => {
     const kv = (o) => Object.entries(o || {}).filter(([, v]) => v).map(([k, v]) => `${k} : ${v}`).join(" | ");
@@ -195,9 +357,7 @@ function StkPlatformSearch() {
   return <>
     <StkPageHead title="Recherche MMTE et GUCE" sub="Un ou plusieurs châssis : situation dans nos stocks, fiche et historique complet dans MMTE et dans le GUCE. Information seulement : rien n'est modifié." />
     <StkCard className="p-4 md:p-5 space-y-3">
-      {ver ? <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="bcr-ok"><StkBadge tone="bg-emerald-50 text-emerald-800 border-emerald-200">Extension active · v{ver}</StkBadge>{STK_BCR.mode && <StkPfMode />}<span className="text-slate-500">Les recherches utilisent vos connexions MMTE et GUCE dans ce navigateur.</span>
-        <span className="flex-1" /><StkBtn small kind="ghost" onClick={() => stkBcrCall("open", { site: "mmte" })}>Ouvrir MMTE</StkBtn><StkBtn small kind="ghost" onClick={() => stkBcrCall("open", { site: "guce" })}>Ouvrir le GUCE</StkBtn></div>
-        : <StkMsg tone="warn"><span data-testid="bcr-absente"><b>Extension non détectée.</b> Sans elle, seuls nos stocks sont consultés. Pour chercher dans MMTE et le GUCE, installez l'extension « Bénin Control — Recherche MMTE et GUCE » dans Chrome (guide fourni avec le dossier <code>extension-chrome</code>), puis actualisez la page. En attendant : <a className="underline font-bold" href="https://mmte.benincontrol.com/roulant/chassis" target="_blank" rel="noopener">ouvrir MMTE</a> · <a className="underline font-bold" href="https://guce.gouv.bj/emovement/gen/genHandlingUnit/list" target="_blank" rel="noopener">ouvrir le GUCE</a>.</span></StkMsg>}
+      <StkPfSetup ver={ver} me={C.me} toast={toast} />
       <textarea data-testid="bcr-saisie" value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder={"Collez un ou plusieurs châssis (un par ligne, ou séparés par des espaces)\nWAUZZZ4F46N176736"} className={`${stkInput} font-plex-mono`} />
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-slate-600">{list.length.toLocaleString("fr-FR")} châssis{list.length > 500 ? " (500 au plus par recherche)" : ""}</span>
@@ -217,6 +377,7 @@ function StkPlatformSearch() {
       <StkTable columns={cols} rows={shown} rowKey={(r) => r.chassis} onRow={(r) => setSel(sel === r.chassis ? null : r.chassis)} empty="Aucun châssis." />
       {cur && <StkPfDetail r={cur} openVehicle={openVehicle} onRetry={() => stkPfRetry(cur.chassis)} run={run} ext={!!ver} />}
     </StkCard>}
+    {C.me && C.me.isAdmin && <StkPfPostes />}
   </>;
 }
 

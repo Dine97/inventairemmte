@@ -559,6 +559,20 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     await audit(who, "suppression", "mmte", p.id, "Contrôle MMTE retiré de l'historique");
     return { ok: true };
   },
+  // 6.21 : postes équipés de l'extension Chrome (déclarés par l'écran Recherche MMTE / GUCE)
+  async poste_report(p, who) {
+    const cut = (x: unknown, n: number) => (x == null || x === "" ? null : String(x).slice(0, n));
+    const id = String(p.device_id || "").replace(/[^\w-]/g, "").slice(0, 64);
+    if (id.length < 8) throw new ApiError("DONNEES_INCOMPLETES");
+    const row: any = { device_id: id, uid: who.uid, name: who.name, ext_version: cut(p.ext_version, 20), navigateur: cut(p.navigateur, 60), systeme: cut(p.systeme, 60),
+      mode: p.mode && typeof p.mode === "object" ? p.mode : null, mmte: cut(p.mmte, 30), guce: cut(p.guce, 30), detail: p.detail && typeof p.detail === "object" ? p.detail : null, at: new Date().toISOString() };
+    must(await sb.from("stock_postes").upsert(row, { onConflict: "device_id" }));
+    return { ok: true };
+  },
+  async postes_list(_p, who) {
+    adminOnly(who);
+    return must(await sb.from("stock_postes").select("*").order("at", { ascending: false }).limit(500));
+  },
   // ---- Filtres de recherche enregistrés ----
   async filters_list(_p, who) {
     return must(await sb.from("saved_filters").select("*").or(`owner_uid.eq.${who.uid},shared.eq.true`).order("name"));

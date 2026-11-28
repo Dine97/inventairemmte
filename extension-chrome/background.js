@@ -266,6 +266,15 @@ async function viaUserTab(k, ch) {
   } catch (e) { return null; }
 }
 const isNC = (r) => r && r.etat === "non_connecte";
+async function userTabStatus(k) {
+  const tabs = (await chrome.tabs.query({ url: HOSTS[k] }).catch(() => [])).filter((t) => t.windowId !== workWin && t.status === "complete" && !t.discarded);
+  if (!tabs.length) return null;
+  try {
+    await chrome.scripting.executeScript({ target: { tabId: tabs[0].id }, files: ["lecture.js"] });
+    const [res] = await withTimeout(chrome.scripting.executeScript({ target: { tabId: tabs[0].id }, func: (site) => (site === "mmte" ? self.BCL.mmteStatus() : self.BCL.guceStatus()), args: [k] }), 30000).then((x) => (Array.isArray(x) ? x : [{ result: x }]));
+    return (res && res.result) || null;
+  } catch (e) { return null; }
+}
 const diag = { mmte: null, guce: null };
 async function runOn(k, ch) {
   await loadMode();
@@ -314,6 +323,21 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return { ok: true };
     }
     if (op === "close") { await closeWork(); return { ok: true }; }
+    if (op === "status") {
+      await loadMode();
+      const one = async (k) => {
+        let r = null;
+        if (mode[k] === "direct") {
+          try { await ensureOffscreen(); r = await withTimeout(chrome.runtime.sendMessage({ target: "offscreen", op: "status", site: k }), 30000); } catch (e) { r = { etat: "erreur", message: String((e && e.message) || e).slice(0, 200) }; }
+          if (r && r.etat === "connecte") return { ...r, via: "direct" };
+        }
+        const u = await userTabStatus(k);
+        if (u) return { ...u, via: "onglet" };
+        return r || { etat: "non_connecte", detail: "aucun onglet ouvert" };
+      };
+      const [mmte, guce] = await Promise.all([one("mmte"), one("guce")]);
+      return { mmte, guce, mode, at: new Date().toISOString() };
+    }
     throw new Error("OPERATION_INCONNUE");
   })().then((data) => reply({ ok: true, data }), (e) => reply({ ok: false, error: String((e && e.message) || e) }));
   return true;
@@ -321,4 +345,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 
 chrome.windows.onRemoved.addListener((id) => {
   if (id === workWin) { workWin = null; delete workTabs.mmte; delete workTabs.guce; }
+});
+
+// À l'installation ou à la mise à jour : le pont est ajouté aux onglets de l'application déjà ouverts,
+// pour que l'écran détecte l'extension sans qu'il faille actualiser la page.
+chrome.runtime.onInstalled.addListener(async () => {
+  const urls = chrome.runtime.getManifest().content_scripts[0].matches;
+  const tabs = await chrome.tabs.query({ url: urls }).catch(() => []);
+  for (const t of tabs) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["pont.js"] }).catch(() => {});
 });

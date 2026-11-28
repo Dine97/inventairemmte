@@ -190,5 +190,8 @@ async function guceSearch(ch, retried) {
 }
 
 
-self.BCL = { mmteSearch, guceSearch };
+// Vérification de connexion (assistant d'installation) : la page de recherche s'ouvre-t-elle avec la session ?
+async function mmteStatus() { const c = await mmteContext(true); return c.etat ? c : { etat: "connecte" }; }
+async function guceStatus() { const c = await guceContext(true); return c.etat ? c : { etat: "connecte" }; }
+self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus };
 })();
