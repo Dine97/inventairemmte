@@ -277,7 +277,7 @@ async function userTabStatus(k) {
 }
 const diag = { mmte: null, guce: null };
 // 1.4 : lectures MMTE autres que la recherche (registres…) : même chemin (sans fenêtre, puis onglet MMTE ouvert)
-const MMTE_FNS = new Set(["mmteRegistres", "mmteRegistreTotaux", "mmteRegistrePages"]);
+const MMTE_FNS = new Set(["mmteRegistres", "mmteRegistreTotaux", "mmteRegistrePages", "mmteCvqManifestes", "mmteCvqListe"]);
 const LONG = 150000;
 async function runFn(fn, args) {
   await loadMode();

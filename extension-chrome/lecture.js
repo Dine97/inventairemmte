@@ -320,8 +320,58 @@ async function mmteRegistrePages(co, tab, from, to, search) {
   return { etat: "ok", tab: want, total, pages: last, from: a, to: b, rows };
 }
 
+// ---- 1.5 : CVQ (vus à quai) des PTU — lecture seule ----
+async function lwSet(ctx, name, value) {
+  const r = await get(MMTE + "/livewire/message/" + ctx.comp.fingerprint.name, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/html, application/xhtml+xml", "X-CSRF-TOKEN": ctx.csrf, "X-Livewire": "true" },
+    body: JSON.stringify({ fingerprint: ctx.comp.fingerprint, serverMemo: ctx.comp.serverMemo, updates: [{ type: "syncInput", payload: { id: Math.random().toString(36).slice(2, 6), name, value } }] }),
+  });
+  if (!r || !r.ok || !/json/.test(r.headers.get("content-type") || "")) return null;
+  const j = await r.json();
+  const sm = j.serverMemo || {};
+  ctx.comp.serverMemo = { ...ctx.comp.serverMemo, ...sm, data: { ...ctx.comp.serverMemo.data, ...(sm.data || {}) } };
+  if (j.effects && j.effects.html) ctx.doc = parse(j.effects.html);
+  return ctx.doc;
+}
+const docTotal = (doc) => { const m = clean((doc.body || doc.documentElement || {}).textContent || "").match(/de\s+([\d\s  ]+)\s+r[ée]sultats/); return m ? Number(m[1].replace(/\D/g, "")) : null; };
+// Manifestes du CVQ d'un agrément (« RORO TERMINAL », « SOBEMAP »…), au plus `pages` pages de 10
+async function mmteCvqManifestes(agrement, pages) {
+  const ctx = await lwOpen(MMTE + "/roulant/vuaquai", "roulant-vuaquais-table");
+  if (ctx.etat) return ctx;
+  const opts = [...ctx.doc.querySelectorAll("select option")].map((o) => ({ value: o.value, label: clean(o.textContent) })).filter((o) => o.value);
+  const want = String(agrement || "").toUpperCase();
+  const ag = (opts.find((o) => o.value.toUpperCase() === want) || opts.find((o) => o.value.toUpperCase().includes(want) || o.label.toUpperCase().includes(want)) || {}).value;
+  if (!ag) return { etat: "ok", agrements: opts, manifestes: [], total: 0 };
+  if (!(await lwSet(ctx, "companySelected", ag))) return KO("MMTE n'a pas répondu (choix de l'agrément).");
+  const out = [];
+  const grab = (doc) => [...doc.querySelectorAll("table tbody tr")].forEach((tr) => {
+    const c = [...tr.cells].map((x) => clean(x.textContent));
+    if (c.length < 10 || !/^M\d/.test(c[0])) return;
+    const a = tr.querySelector("a[href*='/vuaquai/']");
+    const id = a ? (a.getAttribute("href").match(/vuaquai\/(\d+)/) || [])[1] : null;
+    out.push({ numero: c[0], navire: c[1], date: c[2].slice(0, 10), consignataire: c[3], nb: Number(c[4]) || 0, vq: Number(c[5]) || 0, ecart: Number(c[6]) || 0, besc: Number(c[7]) || 0, demandes: Number(c[8]) || 0, enleves: Number(c[9]) || 0, mmte_id: id ? Number(id) : null });
+  });
+  grab(ctx.doc);
+  const total = docTotal(ctx.doc) || out.length;
+  const last = Math.min(Math.max(1, Math.ceil(total / 10)), Number(pages) || 12);
+  for (let p = 2; p <= last; p++) { const d = await lwCall(ctx, "gotoPage", [p, "page"]); if (!d) return { etat: "page_indisponible", message: "MMTE n'a pas répondu (page " + p + ").", agrement: ag, manifestes: out, total }; grab(d); }
+  return { etat: "ok", agrement: ag, agrements: opts, total, manifestes: out };
+}
+// Toutes les lignes d'une liste d'un manifeste : type = cvq (vus à quai), besc, demandes, removed (enlèvements directs)
+async function mmteCvqListe(id, type) {
+  const t = ["cvq", "besc", "demandes", "removed"].includes(type) ? type : "cvq";
+  const ctx = await lwOpen(MMTE + "/roulant/vuaquai/" + Number(id) + "/" + t, "show-vuaquai-tables");
+  if (ctx.etat) return ctx;
+  const rows = lwRows(ctx.doc).filter((r) => r.CHASSIS);
+  const total = docTotal(ctx.doc) || rows.length;
+  const last = Math.max(1, Math.ceil(total / 10));
+  for (let p = 2; p <= last; p++) { const d = await lwCall(ctx, "gotoPage", [p, "page"]); if (!d) return { etat: "page_indisponible", message: "MMTE n'a pas répondu (page " + p + ").", rows, total }; rows.push(...lwRows(d).filter((r) => r.CHASSIS)); }
+  return { etat: "ok", type: t, total, rows };
+}
+
 // Vérification de connexion (assistant d'installation) : la page de recherche s'ouvre-t-elle avec la session ?
 async function mmteStatus() { const c = await mmteContext(true); return c.etat ? c : { etat: "connecte" }; }
 async function guceStatus() { const c = await guceContext(true); return c.etat ? c : { etat: "connecte" }; }
-self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages };
+self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages, mmteCvqManifestes, mmteCvqListe };
 })();
