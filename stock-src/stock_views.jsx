@@ -279,7 +279,7 @@ function StkParc({ parcId, initialTab }) {
       <StkKpi label="En dépôt" value={groups.depot.length} tone="rose" onClick={() => setTab("depot")} />
     </div>
     <StkTabs tabs={tabs} value={tab} onChange={setTab} />
-    {tab === "identite" ? <StkParcIdentity parcId={parcId} parcName={info.parc} /> : tab === "registre" ? <StkParcRegistre parcId={parcId} parcName={info.parc} ourRows={data ? data.rows : null} /> : tab === "manifestes" ? <StkPtu ptuId={parcId} /> : tab === "regulariser" ? <StkRegulariser parcId={parcId} parcName={info.parc} onChanged={loadReg} extra={vinRows} /> : tab === "periode" ? <StkPeriod parcId={parcId} parcName={info.parc} /> : tab === "semaines" ? <StkWeeks parcId={parcId} /> : tab === "transferts" ? <StkTransfers parcId={parcId} /> : tab === "imports" ? <StkImportsList parcId={parcId} /> : tab === "evolution" ? <StkEvolution parcId={parcId} title={`Évolution du stock — ${info.parc}`} /> : tab === "inventaire" ? <StkInventoryCheck parcName={info.parc} /> :
+    {tab === "identite" ? <StkParcIdentity parcId={parcId} parcName={info.parc} /> : tab === "registre" ? <StkParcRegistre parcId={parcId} parcName={info.parc} ourRows={data ? data.rows : null} onShowStock={() => setTab("tous")} /> : tab === "manifestes" ? <StkPtu ptuId={parcId} /> : tab === "regulariser" ? <StkRegulariser parcId={parcId} parcName={info.parc} onChanged={loadReg} extra={vinRows} /> : tab === "periode" ? <StkPeriod parcId={parcId} parcName={info.parc} /> : tab === "semaines" ? <StkWeeks parcId={parcId} /> : tab === "transferts" ? <StkTransfers parcId={parcId} /> : tab === "imports" ? <StkImportsList parcId={parcId} /> : tab === "evolution" ? <StkEvolution parcId={parcId} title={`Évolution du stock — ${info.parc}`} /> : tab === "inventaire" ? <StkInventoryCheck parcName={info.parc} /> :
       <StkCard className="p-4 md:p-5">
         <div className="flex flex-wrap gap-2 items-center mb-3">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer : châssis, marque, navire..." className={`${stkInput} flex-1 min-w-[200px]`} />
@@ -498,7 +498,8 @@ function StkVehicleModal({ target, onClose }) {
     if (confirmText && !window.confirm(confirmText)) return;
     try { await stkCall(action, params); await load(); C.reloadDash(); } catch (e) { alert(stkErrText(e)); }
   };
-  const Info = ({ l, v: val, mono }) => <div className="bg-white rounded-xl border border-slate-200 px-3 py-2"><div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">{l}</div><div className={`text-sm font-semibold text-[#0B1F38] mt-0.5 break-words ${mono ? "font-plex-mono" : ""}`}>{val || "—"}</div></div>;
+  const sg = new Set(((v && v.data && v.data.mmte_signe) || []).filter((k) => v.data.mmte && String(v[k] || "") === String(v.data.mmte[k] || "")));
+  const Info = ({ l, v: val, mono, k }) => <div className="bg-white rounded-xl border border-slate-200 px-3 py-2"><div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">{l}{k && sg.has(k) && val ? <span className="ml-1 rounded bg-[#3C3489] text-white px-1 text-[9.5px] normal-case tracking-normal">MMTE</span> : null}</div><div className={`text-sm font-semibold text-[#0B1F38] mt-0.5 break-words ${mono ? "font-plex-mono" : ""}`}>{val || "—"}</div></div>;
   const printFiche = () => {
     const cols = [{ h: "Parc", k: "parc" }, { h: "Entrée", x: (s) => `${stkFmt(s.entry_date)} — ${stkEntryLabel(s)}${s.from_parc ? " depuis " + s.from_parc : ""}` }, { h: "Sortie", x: (s) => s.exit_date ? `${stkFmt(s.exit_date)} — ${stkExitLabel(s) || ""}${s.to_parc ? " vers " + s.to_parc : ""}` : "Présent" }, { h: "Justification", x: (s) => s.exit_date ? `${STK_JUSTIF[s.justif_status].label}${s.justif_numero ? " — " + s.justif_numero : ""}` : "" }];
     stkPrintPdf(`Fiche véhicule ${v.chassis}`, [`${stkVeh(v)} · Navire ${v.navire || "—"} · Arrivée ${stkFmt(v.date_arrivee) || "—"}${cfg.transfert && v.date_transfert ? " · Transfert " + stkFmt(v.date_transfert) : ""} · Dépôt ${stkFmt(sit.depot) || "—"}`, `Parc actuel : ${d.parc ? d.parc.name : "sorti"} · Manifeste ${v.manifeste || "—"} · BL ${v.bl || "—"}`], cols, d.stays, false);
@@ -522,14 +523,15 @@ function StkVehicleModal({ target, onClose }) {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Info l="Châssis" v={v.chassis} mono />
         <Info l="Marque" v={v.marque} /><Info l="Modèle" v={v.modele} /><Info l="Année" v={v.annee} />
-        <Info l="Navire" v={v.navire} /><Info l="Manifeste / ATP" v={v.manifeste} /><Info l="N° BL" v={v.bl} /><Info l="Importateur" v={v.importateur} />
-        <Info l="Date d'arrivée" v={stkFmt(v.date_arrivee)} />
+        <Info l="Navire" v={v.navire} k="navire" /><Info l="Manifeste / ATP" v={v.manifeste} k="manifeste" /><Info l="N° BL" v={v.bl} k="bl" /><Info l="Importateur" v={v.importateur} />
+        <Info l="Date d'arrivée" v={stkFmt(v.date_arrivee)} k="date_arrivee" />
         {cfg.transfert && <Info l="Date de transfert" v={stkFmt(v.date_transfert)} />}
         <Info l={cfg.mmte && v.mmte_depot_date ? "Date de dépôt (MMTE)" : "Date de dépôt (calculée)"} v={stkFmt(sit.depot)} />
         {v.mmte_depot_date && <Info l="Dépôt selon MMTE" v={`${stkFmt(v.mmte_depot_date)}${v.date_arrivee ? ` (écart ${stkDiff(stkAddDays(v.date_arrivee, cfg.duree), v.mmte_depot_date)} j)` : ""}`} />}
         <Info l="Durée de séjour" v={sit.sejour != null ? `${sit.sejour} jours` : ""} />
         {v.chassis_raw && v.chassis_raw !== v.chassis && <Info l="Châssis tel qu'écrit" v={v.chassis_raw} mono />}
       </div>
+      <StkMmteCompare v={{ ...v, entry_date: ((d.stays || []).find((s) => !s.exit_date) || {}).entry_date }} parcName={d.parc ? d.parc.name : ""} auto={!!target.autoMmte} onSaved={load} />
       {!stkCfgExtra(C.settings).hidden.includes("vin") && <StkVinBox v={v} />}
       {v.notes && <StkMsg tone="info"><b>Note :</b> {v.notes}</StkMsg>}
       {(v.locked_fields || []).length > 0 && <div className="text-xs text-slate-500">🔒 Champs corrigés et verrouillés (les imports ne les modifient plus) : {v.locked_fields.map((k) => STK_FIELDS[k] || k).join(", ")}</div>}

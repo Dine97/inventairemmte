@@ -27,7 +27,7 @@ const stkRegRow = (r) => ({
   enreg: stkFrDate(stkRegCol(r, /ENREGISTREMENT/)), depot: stkFrDate(stkRegCol(r, /DEPOT/)), sortie: stkFrDate(stkRegCol(r, /SORTIE/)),
 });
 
-function StkParcRegistre({ parcId, parcName, ourRows }) {
+function StkParcRegistre({ parcId, parcName, ourRows, onShowStock }) {
   const C = React.useContext(StkCtx);
   const { openVehicle, isAdmin, go } = C;
   const ver = stkBcrVersion();
@@ -45,6 +45,13 @@ function StkParcRegistre({ parcId, parcName, ourRows }) {
   const [ctlRun, setCtlRun] = useState(null); // { done, pages }
   const [ctl, setCtl] = useState(null);
   const stop = useRef(false);
+  const listRef = useRef(null);
+  const [fiche, setFiche] = useState(null);
+  const [lastCtl, setLastCtl] = useState(null);
+  const loadLast = () => stkCall("mmte_controles", {}).then((l) => setLastCtl((l || []).find((c) => stkNorm(c.parcs || "") === stkNorm(parcName)) || null)).catch(() => {});
+  useEffect(() => { loadLast(); }, [parcId]);
+  const openCtl = async (id) => { try { setCtl(await stkCall("mmte_controle", { id })); } catch (e) { setErr(stkErrText(e)); } };
+  const goTab = (k) => { setTab(k); setPage(1); setTimeout(() => listRef.current && listRef.current.scrollIntoView({ behavior: "smooth", block: "start" }), 60); };
   useEffect(() => { stkCall("mmte_registres", {}).then((r) => { const mine = (r || []).filter((x) => x.parc_id === parcId); setRegs(mine); setCur(mine[0] || null); }).catch((e) => setErr(stkErrText(e))); }, [parcId]);
   const call = (fn, args, t) => stkBcrCall("mmte", { fn, args }, t || 160000).then((d) => {
     if (d && d.etat === "non_connecte") throw new Error("Vous n'êtes pas connecté à MMTE dans ce navigateur : ouvrez MMTE, connectez-vous, puis relancez.");
@@ -94,7 +101,7 @@ function StkParcRegistre({ parcId, parcName, ourRows }) {
       setCtlRun({ done: pages, pages, n: all.size, phase: "controle" });
       const rows = [...all.values()].map((r) => ({ chassis: r.chassis, depot: r.depot, entry: null, registred: r.enreg, data: { bl: r.bl || "", besc: r.besc || "", navire: "", manifeste: "", description: "" } }));
       const res = await stkCall("mmte_sync", { rows, parc_names: [parcName], tous: false, source: `Registre MMTE « ${cur.company_name} » lu le ${new Date().toLocaleString("fr-FR")}` });
-      setCtl(res);
+      setCtl(res); loadLast();
       if ((cur.totaux || {}).entrees !== all.size) {
         stkCall("mmte_totaux_save", { items: [{ company_id: cur.company_id, totaux: { entrees: all.size } }] }).catch(() => {});
         setCur({ ...cur, totaux: { ...(cur.totaux || {}), entrees: all.size }, totaux_at: new Date().toISOString() });
@@ -135,13 +142,14 @@ function StkParcRegistre({ parcId, parcName, ourRows }) {
       </div>
       {!extOk && <StkMsg tone="warn">{ver ? "Extension à mettre à jour (1.4) pour lire le registre." : "L'extension « Recherche MMTE et GUCE » est nécessaire pour lire le registre : voir l'écran Recherche MMTE / GUCE."} Les totaux déjà lus restent affichés.</StkMsg>}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
-        {STK_REG_TABS.map((t) => <button key={t.key} type="button" onClick={() => { setTab(t.key); setPage(1); }} className={`text-left rounded-xl border-2 px-3 py-2 ${tab === t.key ? "border-[#3C3489] bg-[#F3F0FF]" : "border-[#E1EAF4] bg-[#FAFCFF]"}`} data-testid={`reg-tot-${t.key}`}>
+        {STK_REG_TABS.map((t) => <button key={t.key} type="button" onClick={() => goTab(t.key)} className={`text-left rounded-xl border-2 px-3 py-2 ${tab === t.key ? "border-[#3C3489] bg-[#F3F0FF]" : "border-[#E1EAF4] bg-[#FAFCFF]"}`} data-testid={`reg-tot-${t.key}`}>
           <div className="text-[11px] font-bold text-slate-500">{t.label}</div><div className="font-plex-mono text-xl font-bold text-[#3C3489]">{fmt(T[t.key])}</div></button>)}
       </div>
       <div className="grid md:grid-cols-3 gap-2">
-        <div className="rounded-xl bg-[#F3F0FF] text-[#3C3489] px-4 py-3"><div className="text-xs font-bold">Stock selon MMTE</div><div className="font-plex-mono text-2xl font-bold">{fmt(T.entrees)}</div></div>
-        <div className="rounded-xl bg-[#EAF1FA] text-[#123A66] px-4 py-3"><div className="text-xs font-bold">Stock selon le fichier du parc</div><div className="font-plex-mono text-2xl font-bold">{fmt(ours)}</div></div>
-        <div className={`rounded-xl px-4 py-3 ${ecart ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}><div className="text-xs font-bold">Écart (MMTE − parc)</div><div className="font-plex-mono text-2xl font-bold">{ecart == null ? "—" : (ecart > 0 ? "+" : "") + fmt(ecart)}</div></div>
+        <button type="button" onClick={() => goTab("entrees")} className="text-left rounded-xl bg-[#F3F0FF] text-[#3C3489] px-4 py-3 hover:ring-2 hover:ring-[#C9C3F0]" data-testid="reg-stock-mmte"><div className="text-xs font-bold">Stock selon MMTE</div><div className="font-plex-mono text-2xl font-bold">{fmt(T.entrees)}</div><div className="text-[11px] font-semibold">Voir la liste ›</div></button>
+        <button type="button" onClick={() => onShowStock && onShowStock()} className="text-left rounded-xl bg-[#EAF1FA] text-[#123A66] px-4 py-3 hover:ring-2 hover:ring-[#C9DBEF]" data-testid="reg-stock-parc"><div className="text-xs font-bold">Stock selon le fichier du parc</div><div className="font-plex-mono text-2xl font-bold">{fmt(ours)}</div><div className={`text-[11px] font-semibold ${ecart ? "text-amber-800" : ""}`}>{ecart == null ? "Voir la liste ›" : `Écart avec MMTE : ${ecart > 0 ? "+" : ""}${fmt(ecart)} · voir la liste ›`}</div></button>
+        <button type="button" disabled={!lastCtl} onClick={() => lastCtl && openCtl(lastCtl.id)} className="text-left rounded-xl bg-[#FAFCFF] border border-[#E1EAF4] text-[#0B1F38] px-4 py-3 enabled:hover:ring-2 enabled:hover:ring-[#C9DBEF]" data-testid="reg-dernier"><div className="text-xs font-bold">Dernier contrôle complet</div>
+          {lastCtl ? <div className="text-[13px] font-semibold mt-0.5">{stkFmt(String(lastCtl.at).slice(0, 10))} · {fmt(lastCtl.communs)} en commun · {fmt(lastCtl.absents)} au parc absents de MMTE · {fmt(lastCtl.sortis)} sortis selon le parc · {fmt(lastCtl.inconnus)} inconnus <span className="text-[#1B4F8C]">› ouvrir</span></div> : <div className="text-[13px] text-slate-500 mt-0.5">Aucun contrôle pour ce parc : cliquez sur « Contrôler avec MMTE ».</div>}</button>
       </div>
       {ctlRun && <div className="rounded-xl border border-[#C9C3F0] bg-[#FBFAFF] px-4 py-3" data-testid="reg-progress">
         <div className="flex items-center gap-2"><div className="text-sm font-bold text-[#3C3489] flex-1">{ctlRun.phase === "controle" ? `Contrôle de ${fmt(ctlRun.n)} châssis…` : `Lecture du registre dans MMTE : page ${ctlRun.done} sur ${ctlRun.pages} · ${fmt(ctlRun.n)} châssis`}</div>
@@ -153,15 +161,15 @@ function StkParcRegistre({ parcId, parcName, ourRows }) {
     </StkCard>
     {ctl && <StkMmteResult ctl={ctl} />}
     {extOk && <StkCard className="p-4 md:p-5 space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div ref={listRef} className="flex flex-wrap items-center gap-2 scroll-mt-4">
         <div className="font-bold text-[#0B1F38] flex-1">{STK_REG_TABS.find((t) => t.key === tab).label}{pg ? <span className="text-slate-500 font-semibold text-sm"> · {fmt(pg.total)} ligne{pg.total > 1 ? "s" : ""}{search ? ` pour « ${search} »` : ""}</span> : ""}</div>
         <form onSubmit={(e) => { e.preventDefault(); setPage(1); setSearch(q.trim().toUpperCase()); }} className="flex gap-1.5"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher un châssis dans MMTE" className={`${stkInput} !w-[230px]`} data-testid="reg-q" /><StkBtn small type="submit"><Search size={15} /></StkBtn>{search && <StkBtn small type="button" onClick={() => { setQ(""); setSearch(""); setPage(1); }}>Effacer</StkBtn>}</form>
         <StkExportBar disabled={!pg || !pg.rows.length} onXlsx={exportPage} onPdf={() => stkPrintPdf(`Registre MMTE — ${cur.company_name}`, [`${STK_REG_TABS.find((t) => t.key === tab).label} · page ${page} sur ${pg.pages}`], [{ h: "N° BL", k: "bl" }, { h: "Châssis", k: "chassis" }, { h: "Enregistré le", x: (r) => stkFmt(r.enreg) }, { h: "Dépôt le", x: (r) => stkFmt(r.depot) }, { h: "Jours", k: "jours" }, { h: "BESC", k: "besc" }, { h: "Statut", k: "statut" }], pg.rows, true)} />
       </div>
       {busy === "page" && !pg ? <StkLoading text="Lecture de la page dans MMTE…" /> : pg && <>
-        <div className={busy === "page" ? "opacity-50" : ""}><StkTable rows={pg.rows} rowKey={(r) => r.chassis + r.bl} onRow={(r) => { const x = look[r.chassis]; if (x && x.vehicle_id) openVehicle({ id: x.vehicle_id }); }} empty="Aucune ligne dans cet onglet." columns={[
+        <div className={busy === "page" ? "opacity-50" : ""}><StkTable rows={pg.rows} rowKey={(r) => r.chassis + r.bl} onRow={(r) => r.chassis && setFiche(r.chassis)} empty="Aucune ligne dans cet onglet." columns={[
           { key: "bl", label: "N° BL" },
-          { key: "chassis", label: "Châssis", render: (r) => <b className="font-plex-mono text-[#0B1F38]">{r.chassis}</b> },
+          { key: "chassis", label: "Châssis", render: (r) => <b className="font-plex-mono text-[#1B4F8C] underline decoration-dotted">{r.chassis}</b> },
           { key: "enreg", label: "Enregistré le", render: (r) => stkFmt(r.enreg) || "—" },
           { key: "depot", label: "Dépôt le", render: (r) => stkFmt(r.depot) || "—" },
           { key: "jours", label: "Jours restants", render: (r) => <span className="font-plex-mono">{r.jours || "—"}</span> },
@@ -175,7 +183,8 @@ function StkParcRegistre({ parcId, parcName, ourRows }) {
           <StkBtn small disabled={page >= pg.pages || !!busy} onClick={() => setPage(page + 1)} data-testid="reg-suivant">Suivant »</StkBtn>
         </div>}
       </>}
-      <div className="text-xs text-slate-500">Pages de 10 lignes lues dans MMTE à la demande. « Contrôler avec MMTE » lit tout l'onglet Entrées puis lance le contrôle habituel.</div>
+      <div className="text-xs text-slate-500">Cliquez sur une ligne pour ouvrir la fiche du véhicule (comparaison parc / MMTE, historique MMTE et GUCE). Pages de 10 lignes lues dans MMTE à la demande.</div>
     </StkCard>}
+    {fiche && <StkMmteFicheModal chassis={fiche} parcName={parcName} onClose={() => setFiche(null)} />}
   </div>;
 }

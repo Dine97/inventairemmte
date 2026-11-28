@@ -615,6 +615,29 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     await audit(who, "parametre", "mmte", p.company_id, `Registre MMTE ${p.company_name || p.company_id} relié au parc ${p.parc_name || parc_id || "(aucun)"}`);
     return { ok: true };
   },
+  // 6.24 : fiche MMTE d'un véhicule — gardée à côté (data.mmte) ; un champ vide est complété et marqué « MMTE » (data.mmte_signe)
+  async vehicle_mmte_save(p, who) {
+    agentOnly(who);
+    const v = must(await sb.from("vehicles").select("id,chassis,manifeste,bl,navire,date_arrivee,mmte_depot_date,locked_fields,data").eq("id", Number(p.id)).maybeSingle()) as any;
+    if (!v) throw new ApiError("VEHICULE_INTROUVABLE", 404);
+    const m = p.mmte && typeof p.mmte === "object" ? p.mmte : {};
+    const cut = (x: unknown, n: number) => (x == null ? "" : String(x).trim().slice(0, n));
+    const vals: Record<string, string> = {};
+    for (const [k, n] of [["manifeste", 40], ["bl", 40], ["navire", 80], ["vehicule", 120], ["annee", 10], ["poids", 12], ["besc", 30], ["cvq", 10], ["reception", 160], ["reception_parc", 120], ["statut", 60]] as [string, number][]) vals[k] = cut(m[k], n);
+    for (const k of ["date_arrivee", "depot"]) vals[k] = isoDate(m[k]) ? String(m[k]) : "";
+    const historique = Array.isArray(m.historique) ? m.historique.slice(0, 20).map((h: any) => ({ etape: cut(h && h.etape, 60), existe: !!(h && h.existe), details: (Array.isArray(h && h.details) ? h.details : []).slice(0, 8).map((t: unknown) => cut(t, 400)) })) : undefined;
+    const locked = new Set(v.locked_fields || []);
+    const upd: Record<string, unknown> = {};
+    const completes: string[] = [];
+    for (const k of ["manifeste", "bl", "navire", "date_arrivee"]) if (vals[k] && !v[k] && !locked.has(k)) { upd[k] = vals[k]; completes.push(k); }
+    if (vals.depot && !v.mmte_depot_date) upd.mmte_depot_date = vals.depot;
+    const data = { ...(v.data || {}) };
+    data.mmte = { ...vals, ...(historique ? { historique } : {}), at: new Date().toISOString(), by: who.name };
+    data.mmte_signe = [...new Set([...(Array.isArray(data.mmte_signe) ? data.mmte_signe : []), ...completes])];
+    must(await sb.from("vehicles").update({ ...upd, data, updated_at: new Date().toISOString() }).eq("id", v.id));
+    if (completes.length) await audit(who, "complement_mmte", "vehicle", v.id, `Complété avec MMTE : ${completes.join(", ")}`, null, upd);
+    return { ok: true, completes };
+  },
   // ---- Filtres de recherche enregistrés ----
   async filters_list(_p, who) {
     return must(await sb.from("saved_filters").select("*").or(`owner_uid.eq.${who.uid},shared.eq.true`).order("name"));
