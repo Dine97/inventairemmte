@@ -1,0 +1,90 @@
+// ---------------- PTU alimentés par le CVQ de MMTE (6.25) ----------------
+// L'extension (1.5) lit le CVQ (lecture seule) : manifestes de l'agrément du PTU, puis pour chaque manifeste nouveau ou modifié
+// la liste des véhicules vus à quai, des demandes soumises et des enlèvements directs. Le serveur (stock_ptu_cvq) fait entrer
+// les véhicules vus à quai dans le stock du PTU et sortir ceux qui ont une demande ou un enlèvement direct.
+const STK_CVQ = { run: false, msg: "", done: 0, total: 0, err: "", res: null, subs: new Set() };
+const stkCvqNotify = () => STK_CVQ.subs.forEach((f) => f());
+const stkPtuAg = (name) => (/RORO|RTB/i.test(name) ? "RORO" : /MANUTENTION|SOBEMAP/i.test(name) ? "SOBEMAP" : name);
+const stkDmyIso = (s) => { const m = String(s || "").match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+async function stkPtuCvqSync({ ptus, jours, onStep }) {
+  if (STK_CVQ.run) return;
+  Object.assign(STK_CVQ, { run: true, msg: "Lecture de l'état des PTU…", done: 0, total: 0, err: "", res: { entrees: 0, demandes: 0, enleves: 0, manifestes: 0 } }); stkCvqNotify();
+  const mm = async (fn, args, t) => {
+    const d = await stkBcrCall("mmte", { fn, args }, t || 170000);
+    if (d && d.etat === "non_connecte") throw new Error("Vous n'êtes pas connecté à MMTE dans ce navigateur : ouvrez MMTE, connectez-vous, puis relancez.");
+    if (!d || d.etat !== "ok") throw new Error((d && d.message) || "MMTE n'a pas répondu.");
+    return d;
+  };
+  try {
+    const state = (await stkCall("ptu_cvq_state", {})) || [];
+    const cut = stkAddDays(stkToday(), -(jours || 90));
+    const todo = [];
+    for (const p of ptus) {
+      STK_CVQ.msg = `Lecture des manifestes du CVQ (${p.name})…`; stkCvqNotify();
+      const r = await mm("mmteCvqManifestes", [stkPtuAg(p.name), 14]);
+      (r.manifestes || []).filter((m) => m.date >= cut && m.mmte_id && m.vq > 0).forEach((m) => {
+        const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero);
+        const t = (prev && prev.mmte_totaux) || {};
+        const needCvq = !prev || t.vq !== m.vq, needDem = m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl = m.enleves > 0 && (!prev || t.enleves !== m.enleves);
+        if (needCvq || needDem || needEnl) todo.push({ p, m, prev, needCvq, needDem, needEnl });
+      });
+    }
+    todo.sort((a, b) => a.m.date.localeCompare(b.m.date));
+    Object.assign(STK_CVQ, { total: todo.length, msg: todo.length ? "" : "Rien de nouveau dans le CVQ." }); stkCvqNotify();
+    for (const x of todo) {
+      const { p, m } = x;
+      STK_CVQ.msg = `${p.name} · manifeste ${m.numero} (${m.navire}, ${m.vq} vus à quai)`; stkCvqNotify();
+      const cvq = x.needCvq ? (await mm("mmteCvqListe", [m.mmte_id, "cvq"])).rows.map((r) => ({ chassis: r.CHASSIS, besc: r.BESC || "", description: r.DESCRIPTION || "", poids: r.POIDS || "", date: stkDmyIso(r["Date opération CVQ"]) })) : [];
+      const dem = x.needDem ? (await mm("mmteCvqListe", [m.mmte_id, "demandes"])).rows.map((r) => r.CHASSIS) : [];
+      const enl = x.needEnl ? (await mm("mmteCvqListe", [m.mmte_id, "removed"])).rows.map((r) => r.CHASSIS) : [];
+      const res = await stkCall("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: !x.prev,
+        totaux: { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves }, cvq, demandes: dem, enleves: enl }] });
+      const r0 = (res || [])[0] || {};
+      if (r0.erreur) throw new Error(`Manifeste ${m.numero} : ${r0.erreur}`);
+      STK_CVQ.res.entrees += r0.entrees || 0; STK_CVQ.res.demandes += r0.demandes || 0; STK_CVQ.res.enleves += r0.enleves || 0; STK_CVQ.res.manifestes++;
+      STK_CVQ.done++; stkCvqNotify();
+      onStep && STK_CVQ.done % 3 === 0 && onStep();
+    }
+    STK_CVQ.msg = "";
+  } catch (e) { STK_CVQ.err = String(e.message || e); }
+  STK_CVQ.run = false; STK_CVQ.at = new Date().toISOString(); stkCvqNotify();
+  onStep && onStep(true);
+}
+
+function StkPtuCvq({ ptus, onDone }) {
+  const C = React.useContext(StkCtx);
+  const [, force] = useState(0);
+  const [state, setState] = useState(null);
+  const ver = stkBcrVersion();
+  const ok = ver && !stkVerLt(ver, "1.5.0");
+  const loadState = () => stkCall("ptu_cvq_state", {}).then((r) => { setState(r || []); return r || []; }).catch(() => { setState([]); return []; });
+  useEffect(() => { const h = () => force((x) => x + 1); STK_CVQ.subs.add(h); window.addEventListener("stk-bcr", h); return () => { STK_CVQ.subs.delete(h); window.removeEventListener("stk-bcr", h); }; }, []);
+  const go = () => ptus.length && stkPtuCvqSync({ ptus, jours: 90, onStep: (end) => { loadState(); onDone && onDone(end); } });
+  useEffect(() => {
+    loadState().then((st) => {
+      const last = Math.max(0, ...st.map((s) => Date.parse(s.cvq_at) || 0));
+      const v = stkBcrVersion();
+      if (v && !stkVerLt(v, "1.5.0") && stkCan(C, "manifestes") && ptus.length && (!last || new Date(last + 3600e3).toISOString().slice(0, 10) < stkToday())) go();
+    });
+  }, [ptus.map((p) => p.id).join()]);
+  const S = STK_CVQ;
+  const last = state && state.length ? Math.max(...state.map((s) => Date.parse(s.cvq_at) || 0)) : 0;
+  const pct = S.total ? Math.round((S.done / S.total) * 100) : 0;
+  return <div className="rounded-2xl border border-[#C9C3F0] bg-[#FBFAFF] px-4 py-3 space-y-2" data-testid="ptu-cvq">
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#3C3489]"><span className="bg-[#3C3489] text-white rounded px-1.5 text-[10px]">MMTE</span>
+        {S.run ? "Lecture du CVQ en cours" : last ? `CVQ lu le ${new Date(last).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })} · ${state.length} manifeste${state.length > 1 ? "s" : ""} suivi${state.length > 1 ? "s" : ""}` : "Le CVQ n'a pas encore été lu"}</span>
+      <span className="flex-1" />
+      {!S.run && stkCan(C, "manifestes") && (ok ? <StkBtn small kind={last ? undefined : "primary"} onClick={go} data-testid="ptu-cvq-lire"><RefreshCw size={14} /> {last ? "Relire le CVQ" : "Charger le CVQ des 90 derniers jours"}</StkBtn>
+        : <span className="text-xs text-slate-600">{ver ? "Extension à mettre à jour (1.5) pour lire le CVQ." : "L'extension « Recherche MMTE et GUCE » (1.5) est nécessaire pour lire le CVQ."}</span>)}
+    </div>
+    {S.run && <div data-testid="ptu-cvq-progress">
+      <div className="text-xs font-semibold text-[#3C3489]">{S.msg}{S.total ? ` — manifeste ${Math.min(S.done + 1, S.total)} sur ${S.total}` : ""}</div>
+      <div className="h-2 mt-1 rounded-full bg-slate-200 overflow-hidden"><div className="h-full rounded-full bg-[#3C3489] transition-all" style={{ width: (S.total ? pct : 8) + "%" }} /></div>
+      <div className="text-[11px] text-slate-500 mt-1">Lecture seule dans MMTE, une page à la fois. Le premier chargement prend une dizaine de minutes par PTU ; l'écran reste utilisable.</div>
+    </div>}
+    {!S.run && S.res && S.at && <div className="text-xs text-slate-700" data-testid="ptu-cvq-res">Dernière lecture : {S.res.manifestes} manifeste(s) traité(s) · <b>{S.res.entrees}</b> véhicule(s) entré(s) au PTU · <b>{S.res.demandes}</b> parti(s) avec une demande · <b>{S.res.enleves}</b> enlèvement(s) direct(s).</div>}
+    {S.err && <StkMsg tone="warn">Lecture du CVQ interrompue : {S.err}</StkMsg>}
+    <div className="text-[11px] text-slate-500">Les véhicules vus à quai entrent dans le stock du PTU ; ils en sortent dès qu'une demande est soumise dans MMTE, qu'un enlèvement direct est enregistré, ou qu'un parc les déclare en entrée. Les véhicules sans demande restent au PTU, avec l'alerte au-delà du délai.</div>
+  </div>;
+}

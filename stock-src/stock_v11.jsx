@@ -497,6 +497,7 @@ function StkPtu({ ptuId: fixed }) {
       {canEnl && <StkBtn small onClick={() => setEnl(true)} data-testid="btn-enlevement"><StkIc.Truck size={15} /> Enlèvement direct</StkBtn>}
     </div>}
     {err && <StkMsg tone="err">{err}</StkMsg>}
+    {d && d.ptus.length > 0 && <StkPtuCvq ptus={fixed ? d.ptus.filter((p) => p.id === Number(fixed)) : d.ptus} onDone={() => { load(); C.reloadDash(); }} />}
     {!d ? <StkLoading /> : <>
       {!fixed && ptus.length > 1 && <StkTabs tabs={[{ key: "", label: "Tous les PTU" }, ...ptus.map((p) => ({ key: String(p.id), label: p.name, count: (C.dashAll.find((x) => x.parc_id === p.id) || {}).presents != null ? +(C.dashAll.find((x) => x.parc_id === p.id) || {}).presents : null }))]} value={String(ptu)} onChange={setPtu} />}
       {!ptus.length && <StkMsg tone="warn">Aucun parc n'est déclaré comme PTU. Un administrateur peut le faire dans la carte d'identité du parc (Type : parc tampon unique).</StkMsg>}

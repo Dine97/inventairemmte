@@ -1330,12 +1330,6 @@ Deno.serve(async (req) => {
       if (!k || body.key !== k) throw new ApiError("NON_AUTORISE", 403);
       return json({ ok: true, data: await specsEnrich(300) });
     }
-    // 6.25 : chargement initial des PTU depuis le CVQ de MMTE, protégé par une clé temporaire gardée dans la base (supprimée après usage)
-    if (body.action === "ptu_cvq_intake") {
-      const k = (must(await sb.from("stock_secrets").select("value").eq("key", "cvq_intake").maybeSingle()) as any)?.value;
-      if (!k || String(k).length < 24 || body.key !== k) throw new ApiError("NON_AUTORISE", 403);
-      return json({ ok: true, data: await ptuCvqRun(Array.isArray(body.items) ? body.items : [], { uid: "cvq", name: "CVQ MMTE (chargement initial)" }, true) });
-    }
     const who = await identify(req, body.token);
     const a = String(body.action || "");
     const fn = Object.hasOwn(actions, a) ? actions[a] : null;

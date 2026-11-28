@@ -3874,7 +3874,7 @@ function stkErrText(e) {
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return STK_ERR.RESEAU;
   return "Erreur : " + m;
 }
-const STK_SLOW = { commit_import: 18e4, export_all: 18e4, stock_at: 9e4, mmte_sync: 12e4, merge: 9e4, cancel_import: 9e4, restore_import: 9e4, upload_file: 9e4 };
+const STK_SLOW = { ptu_cvq_save: 18e4, ptu_cvq_state: 6e4, vehicle_mmte_save: 6e4, commit_import: 18e4, export_all: 18e4, stock_at: 9e4, mmte_sync: 12e4, merge: 9e4, cancel_import: 9e4, restore_import: 9e4, upload_file: 9e4 };
 async function stkCall(action, params, retried, timeoutMs) {
   const u = auth.currentUser;
   if (!u) throw new Error("NON_CONNECTE");
