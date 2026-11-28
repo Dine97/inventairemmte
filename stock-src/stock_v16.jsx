@@ -173,7 +173,7 @@ function StkParcMmteLine({ r, fmt }) {
 
 function StkParcCard({ r, openParc, fmt }) {
   const pc = (x) => (r.n ? Math.max(0, Math.round((x / r.n) * 100)) : 0);
-  return <button type="button" onClick={() => openParc(r.parc_id)} className={`text-left rounded-xl border-2 border-slate-100 border-l-[6px] ${STK_ETAT[r.etat].border} hover:border-[#1B4F8C]/40 bg-[#FAFCFF] p-4 transition`} data-testid="parc-card">
+  return <div role="button" tabIndex={0} onClick={() => openParc(r.parc_id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openParc(r.parc_id); } }} className={`cursor-pointer text-left rounded-xl border-2 border-slate-100 border-l-[6px] ${STK_ETAT[r.etat].border} hover:border-[#1B4F8C]/40 bg-[#FAFCFF] p-4 transition`} data-testid="parc-card">
     <div className="flex items-start gap-2">
       <div className="flex-1 min-w-0"><div className="font-bold text-[#0B1F38] truncate">{r.parc}</div>
         <div className="text-[11px] text-slate-500 mt-0.5">{r.last_import ? `Dernier import : ${stkFmt(r.last_import)}` : "Aucun import"} {r.recu ? <b className="text-emerald-700">· semaine reçue ✓</b> : <b className="text-amber-700">· semaine non reçue</b>}</div></div>
@@ -193,7 +193,7 @@ function StkParcCard({ r, openParc, fmt }) {
       <div>Bientôt en dépôt<b className="block text-[12px] text-[#0B1F38]">{fmt(r.bientot)}</b></div>
       <div>Part en dépôt<b className="block text-[12px] text-[#0B1F38]">{r.pdep} %</b></div>
     </div>
-  </button>;
+  </div>;
 }
 
 function StkParcsCards({ list, zones, sort, openParc, fmt }) {

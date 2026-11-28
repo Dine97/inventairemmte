@@ -14,7 +14,7 @@
   <link rel="icon" href="./icons/icon-192.png">
 
   <!-- Styles et bibliothèques hébergés avec l'application (plus de dépendance aux CDN au démarrage) -->
-  <link rel="stylesheet" href="./lib/app.css?v=6.21.0">
+  <link rel="stylesheet" href="./lib/app.css?v=6.22.0">
   <script src="./lib/react-18.3.1.production.min.js"></script>
   <script src="./lib/react-dom-18.3.1.production.min.js"></script>
   <script src="./lib/xlsx-0.20.3.full.min.js"></script>
@@ -77,7 +77,7 @@ const Globe = (p) => /* @__PURE__ */ React.createElement(Icon, { ...p }, /* @__P
 const LogOut = (p) => /* @__PURE__ */ React.createElement(Icon, { ...p }, /* @__PURE__ */ React.createElement("path", { d: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" }), /* @__PURE__ */ React.createElement("polyline", { points: "16 17 21 12 16 7" }), /* @__PURE__ */ React.createElement("line", { x1: "21", y1: "12", x2: "9", y2: "12" }));
 const Eye = (p) => /* @__PURE__ */ React.createElement(Icon, { ...p }, /* @__PURE__ */ React.createElement("path", { d: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" }), /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "12", r: "3" }));
 const EyeOff = (p) => /* @__PURE__ */ React.createElement(Icon, { ...p }, /* @__PURE__ */ React.createElement("path", { d: "M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.4 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94" }), /* @__PURE__ */ React.createElement("path", { d: "M9.9 4.24A9.1 9.1 0 0 1 12 4c6.4 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19" }), /* @__PURE__ */ React.createElement("path", { d: "M14.12 14.12a3 3 0 1 1-4.24-4.24" }), /* @__PURE__ */ React.createElement("line", { x1: "1", y1: "1", x2: "23", y2: "23" }));
-const APP_VERSION = "6.21.0";
+const APP_VERSION = "6.22.0";
 const firebaseConfig = {
   apiKey: "AIzaSyB5lnVggyoKye_7Eyk6vhl5I51zIr-fyEw",
   authDomain: "benin-control-mmte.firebaseapp.com",
@@ -3924,10 +3924,12 @@ const StkIc = {
   Apps: (p) => /* @__PURE__ */ React.createElement(Icon, { ...p }, /* @__PURE__ */ React.createElement("circle", { cx: "6", cy: "6", r: "2.2" }), /* @__PURE__ */ React.createElement("circle", { cx: "18", cy: "6", r: "2.2" }), /* @__PURE__ */ React.createElement("circle", { cx: "6", cy: "18", r: "2.2" }), /* @__PURE__ */ React.createElement("circle", { cx: "18", cy: "18", r: "2.2" })),
   Award: (p) => /* @__PURE__ */ React.createElement(Icon, { ...p }, /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "8", r: "6" }), /* @__PURE__ */ React.createElement("path", { d: "M15.5 13.2 17 22l-5-3-5 3 1.5-8.8" })),
   Anchor: (p) => /* @__PURE__ */ React.createElement(Icon, { ...p }, /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "5", r: "3" }), /* @__PURE__ */ React.createElement("path", { d: "M12 22V8M5 12H2a10 10 0 0 0 20 0h-3" })),
+  Pin: (p) => /* @__PURE__ */ React.createElement(Icon, { ...p }, /* @__PURE__ */ React.createElement("path", { d: "M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" }), /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "10", r: "2.5" })),
   Star: (p) => /* @__PURE__ */ React.createElement(Icon, { ...p }, /* @__PURE__ */ React.createElement("path", { d: "m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z" }))
 };
 const STK_SECTIONS = [
   { key: "dash", label: "Tableau de bord", Ic: (p) => /* @__PURE__ */ React.createElement(StkIc.Grid, { ...p }) },
+  { key: "parcs", label: "Parcs", Ic: (p) => /* @__PURE__ */ React.createElement(StkIc.Pin, { ...p }) },
   { key: "rapport", label: "Rapport hebdomadaire", Ic: (p) => /* @__PURE__ */ React.createElement(FileSpreadsheet, { ...p }) },
   { key: "search", label: "Recherche avancée", Ic: (p) => /* @__PURE__ */ React.createElement(Search, { ...p }) },
   { key: "liste", label: "Recherche par liste", Ic: (p) => /* @__PURE__ */ React.createElement(ClipboardPaste, { ...p }) },

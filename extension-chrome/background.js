@@ -276,6 +276,33 @@ async function userTabStatus(k) {
   } catch (e) { return null; }
 }
 const diag = { mmte: null, guce: null };
+// 1.4 : lectures MMTE autres que la recherche (registres…) : même chemin (sans fenêtre, puis onglet MMTE ouvert)
+const MMTE_FNS = new Set(["mmteRegistres", "mmteRegistreTotaux", "mmteRegistrePages"]);
+const LONG = 150000;
+async function runFn(fn, args) {
+  await loadMode();
+  const job = queues.mmte.then(async () => {
+    let r = null;
+    if (mode.mmte === "direct") {
+      try { await ensureOffscreen(); r = await withTimeout(chrome.runtime.sendMessage({ target: "offscreen", fn, args }), LONG); }
+      catch (e) { r = { etat: "erreur", message: String((e && e.message) || e).slice(0, 200) }; }
+      r = r || { etat: "erreur", message: "Aucune réponse." };
+      const broken = r.etat === "erreur" && /offscreen|Receiving end/i.test(r.message || "");
+      if (!isNC(r) && !broken) return r;
+    }
+    const tabs = (await chrome.tabs.query({ url: HOSTS.mmte }).catch(() => [])).filter((t) => t.windowId !== workWin && t.status === "complete" && !t.discarded);
+    if (!tabs.length) return r && isNC(r) ? { ...r, message: "Ouvrez un onglet MMTE connecté dans ce navigateur, puis relancez." } : r || { etat: "non_connecte", message: "Ouvrez un onglet MMTE connecté dans ce navigateur, puis relancez." };
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tabs[0].id }, files: ["lecture.js"] });
+      const [res] = await withTimeout(chrome.scripting.executeScript({ target: { tabId: tabs[0].id }, func: (f, a) => self.BCL[f](...a), args: [fn, args] }), LONG).then((x) => (Array.isArray(x) ? x : [{ result: x }]));
+      const u = (res && res.result) || { etat: "erreur", message: "Aucune réponse de l'onglet MMTE." };
+      if (!isNC(u) && mode.mmte !== "onglet") { mode.mmte = "onglet"; saveMode(); }
+      return u;
+    } catch (e) { return { etat: "erreur", message: String((e && e.message) || e).slice(0, 200) }; }
+  });
+  queues.mmte = job.catch(() => {});
+  return job;
+}
 async function runOn(k, ch) {
   await loadMode();
   const job = queues[k].then(async () => {
@@ -323,6 +350,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return { ok: true };
     }
     if (op === "close") { await closeWork(); return { ok: true }; }
+    if (op === "mmte") {
+      const fn = msg.args && msg.args.fn;
+      if (!MMTE_FNS.has(fn)) throw new Error("LECTURE_INCONNUE");
+      return await runFn(fn, Array.isArray(msg.args.args) ? msg.args.args.slice(0, 6) : []);
+    }
     if (op === "status") {
       await loadMode();
       const one = async (k) => {
