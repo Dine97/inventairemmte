@@ -190,8 +190,138 @@ async function guceSearch(ch, retried) {
 }
 
 
+// ---------------- Registres MMTE (1.4) : liste des agréments, totaux par onglet, pages de lignes ----------------
+// MMTE utilise Livewire 2 : on rejoue ses échanges (composant, mémoire serveur fusionnée à chaque réponse).
+async function lwOpen(url, name, opt) {
+  const r = await get(url, opt);
+  if (!r) return KO("MMTE inaccessible (réseau).");
+  if (!r.ok) return KO("MMTE a renvoyé l'erreur " + r.status + ".");
+  if (/\/login/.test(new URL(r.url).pathname)) return { ...NC, detail: "redirigé vers /login" };
+  const doc = parse(await r.text());
+  if (doc.querySelector("input[type=password]")) return { ...NC, detail: "page de connexion" };
+  const csrf = (doc.querySelector("meta[name=csrf-token]") || {}).content;
+  const comp = [...doc.querySelectorAll("[wire\\:initial-data]")].map((e) => { try { return JSON.parse(e.getAttribute("wire:initial-data")); } catch (x) { return null; } })
+    .find((x) => x && x.fingerprint && x.fingerprint.name === name);
+  if (!csrf || !comp) return KO("Page MMTE non reconnue (" + name + ").");
+  return { csrf, comp, doc, at: Date.now() };
+}
+async function lwCall(ctx, method, params) {
+  const r = await get(MMTE + "/livewire/message/" + ctx.comp.fingerprint.name, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/html, application/xhtml+xml", "X-CSRF-TOKEN": ctx.csrf, "X-Livewire": "true" },
+    body: JSON.stringify({ fingerprint: ctx.comp.fingerprint, serverMemo: ctx.comp.serverMemo, updates: [{ type: "callMethod", payload: { id: Math.random().toString(36).slice(2, 6), method, params: params || [] } }] }),
+  });
+  if (!r || !r.ok || !/json/.test(r.headers.get("content-type") || "")) return null;
+  const j = await r.json();
+  const sm = j.serverMemo || {};
+  ctx.comp.serverMemo = { ...ctx.comp.serverMemo, ...sm, data: { ...ctx.comp.serverMemo.data, ...(sm.data || {}) } };
+  if (j.effects && j.effects.html) ctx.doc = parse(j.effects.html);
+  return ctx.doc;
+}
+function lwTotal(doc) {
+  const t = clean(((doc.querySelector("nav[role=navigation]") || {}).textContent) || "");
+  const m = t.match(/de\s+([\d\s  ]+)\s+r[ée]sultats/);
+  if (m) return Number(m[1].replace(/\D/g, ""));
+  return lwRows(doc).length;
+}
+function lwRows(doc) {
+  const tb = doc.querySelector("table");
+  if (!tb) return [];
+  const trs = [...tb.querySelectorAll("tr")];
+  const headTr = tb.querySelector("thead tr") || trs.find((tr) => tr.querySelector("th"));
+  const hdr = headTr ? [...headTr.cells].map((c) => clean(c.textContent)) : [];
+  return trs.filter((tr) => tr !== headTr && tr.cells.length > 2 && !tr.querySelector("th")).map((tr) => {
+    const o = {};
+    [...tr.cells].forEach((c, i) => { const k = hdr[i]; if (k && !/^ACTION/i.test(k)) o[k] = clean(c.textContent); });
+    return o;
+  }).filter((o) => Object.values(o).some(Boolean) && !/Pas de donn/i.test(Object.values(o).join(" ")));
+}
+// Liste des registres (agréments) avec les champs nécessaires pour les ouvrir
+async function mmteRegistres() {
+  const ctx = await lwOpen(MMTE + "/roulant/companies", "roulant-inventories-companies");
+  if (ctx.etat) return ctx;
+  const out = {};
+  const grab = (doc) => doc.querySelectorAll("table tbody tr form").forEach((f) => {
+    const o = {};
+    f.querySelectorAll("input").forEach((i) => { if (i.name && i.name !== "_token") o[i.name] = i.value; });
+    if (o.company_id) out[o.company_id] = o;
+  });
+  grab(ctx.doc);
+  const pages = Math.ceil(lwTotal(ctx.doc) / 10) || 1;
+  for (let p = 2; p <= Math.min(pages, 30); p++) {
+    const d = await lwCall(ctx, "gotoPage", [p, "page"]);
+    if (!d) return KO("MMTE n'a pas répondu (liste des registres, page " + p + ").");
+    grab(d);
+  }
+  return { etat: "ok", registres: Object.values(out) };
+}
+const REG_TABS = { entrees: "enter", attente_entree: "waitingToEnter", attente_sortie: "waitingToGoOut", sorties: "goOut", transferees: "send", a_regulariser: "anomaly" };
+const regCtx = {};
+async function registreOpen(co, force) {
+  const key = String(co.company_id);
+  const c = regCtx[key];
+  if (!force && c && Date.now() - c.at < 10 * 60000) return c;
+  const home = await lwOpen(MMTE + "/roulant/companies", "roulant-inventories-companies");
+  if (home.etat) return home;
+  const fd = new FormData();
+  fd.append("_token", home.csrf);
+  ["company_id", "company_number", "company_type", "company_name", "company_stmtcode", "company_wbfont"].forEach((k) => fd.append(k, co[k] == null ? "" : co[k]));
+  const ctx = await lwOpen(MMTE + "/roulant/inventories", "roulant-inventories-table", { method: "POST", body: fd });
+  if (ctx.etat) return ctx;
+  const d = await lwCall(ctx, "init");
+  if (!d) return KO("MMTE n'a pas répondu (ouverture du registre).");
+  ctx.tab = "entrees";
+  ctx.at = Date.now();
+  regCtx[key] = ctx;
+  return ctx;
+}
+// Totaux des onglets demandés (par défaut : Entrées = stock MMTE du parc)
+async function mmteRegistreTotaux(co, tabs) {
+  const ctx = await registreOpen(co, true);
+  if (ctx.etat) return ctx;
+  const res = { entrees: lwTotal(ctx.doc) };
+  for (const t of (tabs || []).filter((x) => x !== "entrees" && REG_TABS[x])) {
+    const d = await lwCall(ctx, REG_TABS[t]);
+    if (!d) return { etat: "page_indisponible", message: "MMTE n'a pas répondu (" + t + ").", totaux: res };
+    res[t] = lwTotal(d);
+    ctx.tab = t;
+  }
+  return { etat: "ok", totaux: res, at: new Date().toISOString() };
+}
+// Lignes d'un onglet du registre : pages from..to (10 lignes par page), recherche facultative
+async function mmteRegistrePages(co, tab, from, to, search) {
+  let ctx = await registreOpen(co, false);
+  if (ctx.etat) return ctx;
+  const want = REG_TABS[tab] ? tab : "entrees";
+  if (ctx.tab !== want) { if (!(await lwCall(ctx, REG_TABS[want]))) return KO("MMTE n'a pas répondu (onglet)."); ctx.tab = want; ctx.search = ""; }
+  const s = String(search || "");
+  if ((ctx.search || "") !== s) {
+    const r = await get(MMTE + "/livewire/message/" + ctx.comp.fingerprint.name, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/html, application/xhtml+xml", "X-CSRF-TOKEN": ctx.csrf, "X-Livewire": "true" },
+      body: JSON.stringify({ fingerprint: ctx.comp.fingerprint, serverMemo: ctx.comp.serverMemo, updates: [{ type: "syncInput", payload: { id: "s1", name: "numeroAtp", value: s } }] }),
+    });
+    if (!r || !r.ok) return KO("MMTE n'a pas répondu (recherche).");
+    const j = await r.json(); const sm = j.serverMemo || {};
+    ctx.comp.serverMemo = { ...ctx.comp.serverMemo, ...sm, data: { ...ctx.comp.serverMemo.data, ...(sm.data || {}) } };
+    if (j.effects && j.effects.html) ctx.doc = parse(j.effects.html);
+    ctx.search = s;
+  }
+  const rows = [];
+  let total = lwTotal(ctx.doc);
+  const last = Math.max(1, Math.ceil(total / 10));
+  const a = Math.max(1, Number(from) || 1), b = Math.min(last, Number(to) || a);
+  for (let p = a; p <= b; p++) {
+    const d = await lwCall(ctx, "gotoPage", [p, "page"]);
+    if (!d) return { etat: "page_indisponible", message: "MMTE n'a pas répondu (page " + p + ").", rows, total, pages: last, jusqua: p - 1 };
+    total = lwTotal(d);
+    rows.push(...lwRows(d));
+  }
+  return { etat: "ok", tab: want, total, pages: last, from: a, to: b, rows };
+}
+
 // Vérification de connexion (assistant d'installation) : la page de recherche s'ouvre-t-elle avec la session ?
 async function mmteStatus() { const c = await mmteContext(true); return c.etat ? c : { etat: "connecte" }; }
 async function guceStatus() { const c = await guceContext(true); return c.etat ? c : { etat: "connecte" }; }
-self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus };
+self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages };
 })();
