@@ -47,11 +47,11 @@ async function syncCvq(start, log, sum) {
     const ag = /RORO|RTB/i.test(p.name) ? "RORO" : /MANUTENTION|SOBEMAP/i.test(p.name) ? "SOBEMAP" : p.name;
     const r = await off("mmteCvqManifestes", [ag, 14]);
     if (r.etat !== "ok") { log(`CVQ ${p.name} : ${r.message || r.etat}`); continue; }
-    const todo = (r.manifestes || []).filter((m) => m.date >= cut && m.mmte_id && m.vq > 0).map((m) => {
+    const todo = (r.manifestes || []).filter((m) => m.date >= cut && m.mmte_id && (m.vq > 0 || m.nb > 0)).map((m) => {
       const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero); const t = (prev && prev.mmte_totaux) || {};
-      return { m, prev, needCvq: !prev || t.vq !== m.vq, needDem: m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl: m.enleves > 0 && (!prev || t.enleves !== m.enleves),
+      return { m, prev, needCvq: m.vq > 0 && (!prev || t.vq !== m.vq), needTot: !prev || t.nb !== m.nb || t.vq !== m.vq || t.ecart !== m.ecart, needDem: m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl: m.enleves > 0 && (!prev || t.enleves !== m.enleves),
         needEcart: m.ecart > 0 && (!prev || !Array.isArray(prev.ecarts) || t.ecart !== m.ecart || t.nb !== m.nb) };
-    }).filter((x) => x.needCvq || x.needDem || x.needEnl || x.needEcart).sort((a, b) => b.m.date.localeCompare(a.m.date));
+    }).filter((x) => x.needCvq || x.needTot || x.needDem || x.needEnl || x.needEcart).sort((a, b) => b.m.date.localeCompare(a.m.date));
     for (const x of todo) {
       const m = x.m;
       syncRunning.step = `CVQ ${p.name} · ${m.numero}`;
@@ -163,11 +163,13 @@ async function syncControles(start, log, sum) {
   log(`Contrôles complets : ${sum.controles} parc(s)`);
 }
 
+let syncKeep = null;
 async function syncRun(kind) {
   if (syncRunning) return { ok: false, message: "Une synchronisation est déjà en cours." };
   const { cfg, key } = await syncCfg();
   if (!key) return { ok: false, message: "Poste non désigné comme poste synchroniseur." };
   syncRunning = { kind, step: "démarrage", done: 0, started: new Date().toISOString() };
+  clearInterval(syncKeep); syncKeep = setInterval(() => { chrome.runtime.getPlatformInfo(() => {}); }, 20000);
   const lines = []; const log = (t) => { lines.push(`${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} ${t}`); };
   const sum = {}; let status = "ok"; let start = null; let mmteLu = false;
   try {
@@ -192,7 +194,7 @@ async function syncRun(kind) {
   const ended = new Date().toISOString();
   if (start && start.run_id && (kind !== "continu" || lines.length > 2 || status !== "ok")) await syncApi("sync_run_end", { run_id: start.run_id, status, summary: sum, log: lines }).catch(() => {});
   const last = { kind, status, started: syncRunning.started, ended, summary: sum, log: lines.slice(-12) };
-  syncRunning = null;
+  syncRunning = null; clearInterval(syncKeep); syncKeep = null;
   const { state } = await syncCfg();
   const days = { ...(state.days || {}) };
   // la synchronisation du jour n'est comptée faite que si MMTE a pu être lu (sinon elle est retentée au prochain tour, quand le VPN revient)

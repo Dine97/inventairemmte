@@ -22,12 +22,13 @@ async function stkPtuCvqSync({ ptus, jours, onStep }) {
     for (const p of ptus) {
       STK_CVQ.msg = `Lecture des manifestes du CVQ (${p.name})…`; stkCvqNotify();
       const r = await mm("mmteCvqManifestes", [stkPtuAg(p.name), 14]);
-      (r.manifestes || []).filter((m) => m.date >= cut && m.mmte_id && m.vq > 0).forEach((m) => {
+      (r.manifestes || []).filter((m) => m.date >= cut && m.mmte_id && (m.vq > 0 || m.nb > 0)).forEach((m) => {
         const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero);
         const t = (prev && prev.mmte_totaux) || {};
-        const needCvq = !prev || t.vq !== m.vq, needDem = m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl = m.enleves > 0 && (!prev || t.enleves !== m.enleves);
+        const needTot = !prev || t.nb !== m.nb || t.vq !== m.vq || t.ecart !== m.ecart;
+        const needCvq = m.vq > 0 && (!prev || t.vq !== m.vq), needDem = m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl = m.enleves > 0 && (!prev || t.enleves !== m.enleves);
         const needEcart = m.ecart > 0 && (!prev || !Array.isArray(prev.ecarts) || t.ecart !== m.ecart || t.nb !== m.nb);
-        if (needCvq || needDem || needEnl || needEcart) todo.push({ p, m, prev, needCvq, needDem, needEnl, needEcart });
+        if (needCvq || needTot || needDem || needEnl || needEcart) todo.push({ p, m, prev, needCvq, needDem, needEnl, needEcart });
       });
     }
     todo.sort((a, b) => b.m.date.localeCompare(a.m.date)); // les plus récents d'abord

@@ -421,15 +421,17 @@ async function mmteDashboard() {
   const doc = parse(await r.text());
   if (doc.querySelector("input[type=password]")) return { ...NC };
   const main = doc.querySelector("main") || doc.body;
+  // textes de la page dans l'ordre ; un chiffre prend pour libellé le texte qui le précède (« Manifestes reçus 1001 Afficher »)
+  const txt = [];
+  const walk = (n) => { if (n.nodeType === 3) { const t = clean(n.textContent); if (t) txt.push(t); } else if (n.nodeType === 1 && !/^(SCRIPT|STYLE|SVG)$/i.test(n.nodeName)) n.childNodes.forEach(walk); };
+  walk(main);
   const kpis = [], seen = new Set();
-  [...main.querySelectorAll("*")].filter((e) => !e.children.length && /^\d[\d\s  .]*$/.test(clean(e.textContent))).forEach((e) => {
-    const v = Number(clean(e.textContent).replace(/[^\d]/g, ""));
-    let box = e.parentElement, label = "";
-    for (let i = 0; i < 4 && box && !label; i++, box = box.parentElement) {
-      const t = clean(box.textContent).replace(clean(e.textContent), "").trim();
-      if (t && t.length <= 80 && /[a-zA-Zéè]/.test(t)) label = t;
-    }
-    if (label && !seen.has(label)) { seen.add(label); kpis.push({ label, valeur: v }); }
+  txt.forEach((t, i) => {
+    if (!/^\d[\d\s  .]*$/.test(t)) return;
+    let j = i - 1;
+    while (j >= 0 && (/^(afficher|voir|détails?|details?)$/i.test(txt[j]) || /^\d[\d\s  .]*$/.test(txt[j]))) j--;
+    const label = j >= 0 ? txt[j] : "";
+    if (label && label.length <= 90 && /[a-zA-Zéè]/.test(label) && !/^(tableau de bo|bienvenue)/i.test(label) && !seen.has(label)) { seen.add(label); kpis.push({ label, valeur: Number(t.replace(/[^\d]/g, "")) }); }
   });
   const liens = [...doc.querySelectorAll("a[href]")].map((a) => ({ texte: clean(a.textContent), href: new URL(a.getAttribute("href"), r.url).href })).filter((l) => l.href.startsWith(MMTE + "/roulant/"));
   return { etat: "ok", kpis: kpis.slice(0, 30), liens: liens.slice(0, 60) };

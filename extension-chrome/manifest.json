@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Bénin Control — Recherche MMTE et GUCE",
   "short_name": "Recherche MMTE GUCE",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Recherche et synchronisation des châssis avec MMTE et le GUCE pour l'application Inventaire MMTE. Lecture seule.",
   "permissions": [
     "scripting",
