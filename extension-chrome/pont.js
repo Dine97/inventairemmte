@@ -11,13 +11,19 @@
     if (document.documentElement.getAttribute("data-bc-gen") !== GEN) return; // un pont plus récent a pris le relais
     const { id, op, args } = e.data;
     try {
-      chrome.runtime.sendMessage({ op, args }, (res) => {
+      chrome.runtime.sendMessage({ op, args, rid: op === "mmte" ? GEN + ":" + id : undefined }, (res) => {
         const err = chrome.runtime.lastError;
+        if (!err && res && res.pending) return; // 1.9.2 : le résultat arrivera par un message de l'extension
         window.postMessage({ bcr: "res", id, ok: !err && !!res && res.ok, data: res && res.data, error: err ? err.message : res && res.error }, "*");
       });
     } catch (x) {
       window.postMessage({ bcr: "res", id, ok: false, error: "EXTENSION_RECHARGEE" }, "*");
     }
+  });
+  chrome.runtime.onMessage.addListener((m) => {
+    if (!m || !m.bcrJob || String(m.bcrJob).split(":")[0] !== GEN) return;
+    const id = String(m.bcrJob).slice(GEN.length + 1);
+    window.postMessage({ bcr: "res", id: isNaN(+id) ? id : +id, ok: !!m.ok, data: m.data, error: m.error }, "*");
   });
   window.postMessage({ bcr: "ready", version: V }, "*");
 })();

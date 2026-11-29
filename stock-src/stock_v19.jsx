@@ -17,45 +17,56 @@ async function stkPtuCvqSync({ ptus, jours, onStep }) {
     return d;
   };
   try {
+    if (stkVerLt(stkBcrVersion() || "0", "1.9.2")) throw new Error("Mettez à jour l'extension « Recherche MMTE et GUCE » (1.9.2) : la liste du CVQ de MMTE est lue en entier, ce que les versions précédentes ne permettaient pas.");
     const state = (await stkCall("ptu_cvq_state", {})) || [];
-    const todo = [];
+    const todo = [], errs = [];
+    // 1) liste complète du CVQ de chaque PTU (pas triée dans MMTE), 10 derniers manifestes, en-têtes enregistrés tout de suite
     for (const p of ptus) {
-      STK_CVQ.msg = `Lecture des manifestes du CVQ (${p.name})…`; stkCvqNotify();
-      const r = await mm("mmteCvqManifestes", [stkPtuAg(p.name), 400], 900000);
-      // 6.30.1 : les 10 derniers manifestes du PTU, avec ou sans vus à quai (la liste de MMTE n'est pas triée : lue en entier puis triée)
-      (r.manifestes || []).filter((m) => m.mmte_id).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.numero).localeCompare(String(a.numero))).slice(0, STK_PTU_DERNIERS).forEach((m) => {
-        const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero);
-        const t = (prev && prev.mmte_totaux) || {};
-        const needTot = !prev || t.nb !== m.nb || t.vq !== m.vq || t.ecart !== m.ecart;
-        const needCvq = m.vq > 0 && (!prev || t.vq !== m.vq), needDem = m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl = m.enleves > 0 && (!prev || t.enleves !== m.enleves);
-        const needEcart = m.ecart > 0 && (!prev || !Array.isArray(prev.ecarts) || t.ecart !== m.ecart || t.nb !== m.nb);
-        if (needCvq || needTot || needDem || needEnl || needEcart) todo.push({ p, m, prev, needCvq, needDem, needEnl, needEcart });
-      });
+      STK_CVQ.msg = `Lecture de la liste des manifestes du CVQ (${p.name}) — toute la liste, quelques minutes…`; stkCvqNotify();
+      let r;
+      try { r = await mm("mmteCvqManifestes", [stkPtuAg(p.name), 400], 1260000); } catch (e) { errs.push(`${p.name} : ${e.message || e}`); continue; }
+      const derniers = (r.manifestes || []).filter((m) => m.mmte_id).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.numero).localeCompare(String(a.numero))).slice(0, STK_PTU_DERNIERS);
+      for (const m of derniers) {
+        let prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero);
+        if (!prev) {
+          await stkCall("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: true, totaux: { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves, partiel: true }, cvq: [], demandes: [], enleves: [] }] }).catch(() => {});
+          prev = { mmte_totaux: { partiel: true } };
+        }
+        const t = prev.mmte_totaux || {}, part = !!t.partiel; // « partiel » : en-tête enregistré, listes pas encore lues
+        const needTot = part || t.nb !== m.nb || t.vq !== m.vq || t.ecart !== m.ecart;
+        const needCvq = m.vq > 0 && (part || t.vq !== m.vq), needDem = m.demandes > 0 && (part || t.demandes !== m.demandes), needEnl = m.enleves > 0 && (part || t.enleves !== m.enleves);
+        const needEcart = m.ecart > 0 && (part || !Array.isArray(prev.ecarts) || t.ecart !== m.ecart || t.nb !== m.nb);
+        if (needCvq || needTot || needDem || needEnl || needEcart) todo.push({ p, m, initial: part, needCvq, needDem, needEnl, needEcart });
+      }
+      onStep && onStep();
     }
-    todo.sort((a, b) => b.m.date.localeCompare(a.m.date)); // les plus récents d'abord
+    todo.sort((a, b) => String(b.m.date).localeCompare(String(a.m.date))); // les plus récents d'abord
     Object.assign(STK_CVQ, { total: todo.length, msg: todo.length ? "" : "Rien de nouveau dans le CVQ." }); stkCvqNotify();
+    // 2) listes de chaque manifeste ; une erreur n'arrête pas les autres
     for (const x of todo) {
       const { p, m } = x;
       STK_CVQ.msg = `${p.name} · manifeste ${m.numero} (${m.navire}, ${m.vq} vus à quai)`; stkCvqNotify();
-      const cvq = x.needCvq ? (await mm("mmteCvqListe", [m.mmte_id, "cvq"])).rows.map((r) => ({ chassis: r.CHASSIS, besc: r.BESC || "", description: r.DESCRIPTION || "", poids: r.POIDS || "", date: stkDmyIso(r["Date opération CVQ"]) })) : [];
-      const dem = x.needDem ? (await mm("mmteCvqListe", [m.mmte_id, "demandes"])).rows.map((r) => r.CHASSIS) : [];
-      const enl = x.needEnl ? (await mm("mmteCvqListe", [m.mmte_id, "removed"])).rows.map((r) => r.CHASSIS) : [];
-      let ecarts = m.ecart === 0 ? [] : null;
-      if (x.needEcart && !stkVerLt(stkBcrVersion() || "0", "1.8.0")) { try { const e = await mm("mmteManifesteChassis", [m.numero], 300000); ecarts = e.rows.filter((r) => r.cvq === "Non").map((r) => ({ chassis: r.chassis, bl: r.bl, besc: r.besc, enreg: r.enreg, depot: r.depot })); } catch (e) { ecarts = null; } }
-      // paquets de 400 véhicules ; les demandes, enlèvements et totaux partent avec le dernier (un manifeste interrompu sera relu)
-      const parts = []; for (let i = 0; i < cvq.length; i += 400) parts.push(cvq.slice(i, i + 400)); if (!parts.length) parts.push([]);
-      for (let i = 0; i < parts.length; i++) {
-        const lastPart = i === parts.length - 1;
-        const res = await stkCall("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: !x.prev,
-          totaux: lastPart ? { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves } : null, cvq: parts[i], demandes: lastPart ? dem : [], enleves: lastPart ? enl : [], ...(lastPart && ecarts ? { ecarts } : {}) }] });
-        const r0 = (res || [])[0] || {};
-        if (r0.erreur) throw new Error(`Manifeste ${m.numero} : ${r0.erreur}`);
-        STK_CVQ.res.entrees += r0.entrees || 0; STK_CVQ.res.demandes += r0.demandes || 0; STK_CVQ.res.enleves += r0.enleves || 0;
-      }
-      STK_CVQ.res.manifestes++;
+      try {
+        const cvq = x.needCvq ? (await mm("mmteCvqListe", [m.mmte_id, "cvq"], 900000)).rows.map((r) => ({ chassis: r.CHASSIS, besc: r.BESC || "", description: r.DESCRIPTION || "", poids: r.POIDS || "", date: stkDmyIso(r["Date opération CVQ"]) })) : [];
+        const dem = x.needDem ? (await mm("mmteCvqListe", [m.mmte_id, "demandes"], 900000)).rows.map((r) => r.CHASSIS) : [];
+        const enl = x.needEnl ? (await mm("mmteCvqListe", [m.mmte_id, "removed"], 900000)).rows.map((r) => r.CHASSIS) : [];
+        let ecarts = m.ecart === 0 ? [] : null;
+        if (x.needEcart) { try { const e = await mm("mmteManifesteChassis", [m.numero], 900000); ecarts = e.rows.filter((r) => r.cvq === "Non").map((r) => ({ chassis: r.chassis, bl: r.bl, besc: r.besc, enreg: r.enreg, depot: r.depot })); } catch (e) { ecarts = null; } }
+        const parts = []; for (let i = 0; i < cvq.length; i += 400) parts.push(cvq.slice(i, i + 400)); if (!parts.length) parts.push([]);
+        for (let i = 0; i < parts.length; i++) {
+          const lastPart = i === parts.length - 1;
+          const res = await stkCall("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: x.initial,
+            totaux: lastPart ? { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves } : null, cvq: parts[i], demandes: lastPart ? dem : [], enleves: lastPart ? enl : [], ...(lastPart && ecarts ? { ecarts } : {}) }] });
+          const r0 = (res || [])[0] || {};
+          if (r0.erreur) throw new Error(r0.erreur);
+          STK_CVQ.res.entrees += r0.entrees || 0; STK_CVQ.res.demandes += r0.demandes || 0; STK_CVQ.res.enleves += r0.enleves || 0;
+        }
+        STK_CVQ.res.manifestes++;
+      } catch (e) { errs.push(`${m.numero} : ${e.message || e}`); }
       STK_CVQ.done++; stkCvqNotify();
-      onStep && STK_CVQ.done % 3 === 0 && onStep();
+      onStep && onStep();
     }
+    if (errs.length) STK_CVQ.err = errs.slice(0, 4).join(" · ");
     STK_CVQ.msg = "";
   } catch (e) { STK_CVQ.err = String(e.message || e); }
   STK_CVQ.run = false; STK_CVQ.at = new Date().toISOString(); stkCvqNotify();
@@ -67,7 +78,7 @@ function StkPtuCvq({ ptus, onDone }) {
   const [, force] = useState(0);
   const [state, setState] = useState(null);
   const ver = stkBcrVersion();
-  const ok = ver && !stkVerLt(ver, "1.5.0");
+  const ok = ver && !stkVerLt(ver, "1.9.2");
   const loadState = () => stkCall("ptu_cvq_state", {}).then((r) => { setState(r || []); return r || []; }).catch(() => { setState([]); return []; });
   useEffect(() => { const h = () => force((x) => x + 1); STK_CVQ.subs.add(h); window.addEventListener("stk-bcr", h); return () => { STK_CVQ.subs.delete(h); window.removeEventListener("stk-bcr", h); }; }, []);
   const go = () => ptus.length && stkPtuCvqSync({ ptus, jours: 90, onStep: (end) => { loadState(); onDone && onDone(end); } });
@@ -87,7 +98,7 @@ function StkPtuCvq({ ptus, onDone }) {
         {S.run ? "Lecture du CVQ en cours" : last ? `CVQ lu le ${new Date(last).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })} · ${STK_PTU_DERNIERS} derniers manifestes par PTU` : "Le CVQ n'a pas encore été lu"}</span>
       <span className="flex-1" />
       {!S.run && stkCan(C, "manifestes") && (ok ? <StkBtn small kind={last ? undefined : "primary"} onClick={go} data-testid="ptu-cvq-lire"><RefreshCw size={14} /> {last ? "Relire le CVQ" : "Charger le CVQ (10 derniers manifestes par PTU)"}</StkBtn>
-        : <span className="text-xs text-slate-600">{ver ? "Extension à mettre à jour (1.5) pour lire le CVQ." : "L'extension « Recherche MMTE et GUCE » (1.5) est nécessaire pour lire le CVQ."}</span>)}
+        : <span className="text-xs text-slate-600">{ver ? `Extension ${ver} : mettez-la à jour (1.9.2) pour lire les 10 derniers manifestes de chaque PTU.` : "L'extension « Recherche MMTE et GUCE » (1.9.2) est nécessaire pour lire le CVQ."}</span>)}
     </div>
     {S.run && <div data-testid="ptu-cvq-progress">
       <div className="text-xs font-semibold text-[#3C3489]">{S.msg}{S.total ? ` — manifeste ${Math.min(S.done + 1, S.total)} sur ${S.total}` : ""}</div>

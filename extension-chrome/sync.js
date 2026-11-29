@@ -22,11 +22,7 @@ async function syncApi(action, params, key) {
   if (!j.ok) throw new Error(j.error || "Erreur du serveur (" + r.status + ")");
   return j.data;
 }
-async function off(fn, args, t) {
-  await ensureOffscreen();
-  const r = await withTimeout(chrome.runtime.sendMessage({ target: "offscreen", fn, args: args || [] }), t || LONG);
-  return r || { etat: "erreur", message: "Aucune réponse." };
-}
+async function off(fn, args, t) { return offJob(fn, args, t); }
 // session ouverte, sinon connexion automatique avec les identifiants des réglages
 async function syncSession(site, cfg) {
   const st = await off(site === "mmte" ? "mmteStatus" : "guceStatus", [], 40000).catch((e) => ({ etat: "erreur", message: String(e.message || e) }));
@@ -39,46 +35,58 @@ const ddmmIso = (s) => { const m = String(s || "").match(/(\d{2})\/(\d{2})\/(\d{
 const isoDay = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 // CVQ des PTU (même logique que l'écran PTU de l'application)
+const cvqNeeds = (m, prev) => {
+  const t = (prev && prev.mmte_totaux) || {}, part = !prev || !!t.partiel; // 1.9.2 : « partiel » = en-tête enregistré, listes pas encore lues
+  return { m, prev, initial: part, needCvq: m.vq > 0 && (part || t.vq !== m.vq), needTot: part || t.nb !== m.nb || t.vq !== m.vq || t.ecart !== m.ecart, needDem: m.demandes > 0 && (part || t.demandes !== m.demandes), needEnl: m.enleves > 0 && (part || t.enleves !== m.enleves),
+    needEcart: m.ecart > 0 && (part || !Array.isArray(prev.ecarts) || t.ecart !== m.ecart || t.nb !== m.nb) };
+};
+const cvqTot = (m) => ({ nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves });
 async function syncCvq(start, log, sum) {
   const state = (await syncApi("ptu_cvq_state")) || [];
-  sum.cvq = { manifestes: 0, entrees: 0, demandes: 0, enleves: 0 };
+  sum.cvq = { manifestes: 0, entrees: 0, demandes: 0, enleves: 0, erreurs: 0 };
+  const travail = [];
+  // 1) pour chaque PTU : liste complète du CVQ (pas triée dans MMTE), 10 derniers manifestes, en-têtes enregistrés tout de suite
   for (const p of start.ptus || []) {
     const ag = /RORO|RTB/i.test(p.name) ? "RORO" : /MANUTENTION|SOBEMAP/i.test(p.name) ? "SOBEMAP" : p.name;
     syncRunning.step = `CVQ ${p.name} · liste des manifestes`;
-    const r = await off("mmteCvqManifestes", [ag, 400], 900000);
-    if (r.etat !== "ok") { log(`CVQ ${p.name} : ${r.message || r.etat}`); continue; }
-    // 1.9.1 : les 10 derniers manifestes du PTU (avec ou sans vus à quai), du plus récent au plus ancien
+    const r = await off("mmteCvqManifestes", [ag, 400], 1200000);
+    if (r.etat !== "ok" && !(r.manifestes && r.manifestes.length)) { log(`CVQ ${p.name} : ${r.message || r.etat}`); continue; }
+    if (r.etat !== "ok") log(`CVQ ${p.name} : liste incomplète (${r.message || r.etat})`);
     const derniers = (r.manifestes || []).filter((m) => m.mmte_id).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.numero).localeCompare(String(a.numero))).slice(0, 10);
-    log(`CVQ ${p.name} : ${r.lus || (r.manifestes || []).length} manifeste(s) lus sur ${r.total}, 10 derniers : ${derniers.map((m) => m.numero).join(", ")}`);
-    const todo = derniers.map((m) => {
-      const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero); const t = (prev && prev.mmte_totaux) || {};
-      return { m, prev, needCvq: m.vq > 0 && (!prev || t.vq !== m.vq), needTot: !prev || t.nb !== m.nb || t.vq !== m.vq || t.ecart !== m.ecart, needDem: m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl: m.enleves > 0 && (!prev || t.enleves !== m.enleves),
-        needEcart: m.ecart > 0 && (!prev || !Array.isArray(prev.ecarts) || t.ecart !== m.ecart || t.nb !== m.nb) };
-    }).filter((x) => x.needCvq || x.needTot || x.needDem || x.needEnl || x.needEcart).sort((a, b) => b.m.date.localeCompare(a.m.date));
-    for (const x of todo) {
-      const m = x.m;
-      syncRunning.step = `CVQ ${p.name} · ${m.numero}`;
-      const L = async (t) => { const d = await off("mmteCvqListe", [m.mmte_id, t]); if (d.etat !== "ok") throw new Error(`CVQ ${m.numero} : ${d.message || d.etat}`); return d.rows; };
+    log(`CVQ ${p.name} : ${(r.manifestes || []).length} manifeste(s) lus sur ${r.total}, 10 derniers : ${derniers.map((m) => m.numero + " (" + m.date + ")").join(", ")}`);
+    for (const m of derniers) {
+      const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero);
+      if (!prev) { try { await syncApi("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: true, totaux: { ...cvqTot(m), partiel: true }, cvq: [], demandes: [], enleves: [] }] }); } catch (e) { log(`CVQ ${m.numero} : ${e.message || e}`); } }
+      const x = cvqNeeds(m, prev || { mmte_totaux: { partiel: true } }); x.p = p;
+      if (x.needCvq || x.needTot || x.needDem || x.needEnl || x.needEcart) travail.push(x);
+    }
+  }
+  // 2) listes (vus à quai, demandes, enlèvements, écart), du plus récent au plus ancien ; une erreur n'arrête pas les autres manifestes
+  travail.sort((a, b) => String(b.m.date).localeCompare(String(a.m.date)));
+  for (const x of travail) {
+    const m = x.m, p = x.p;
+    syncRunning.step = `CVQ ${p.name} · ${m.numero}`;
+    try {
+      const L = async (t) => { const d = await off("mmteCvqListe", [m.mmte_id, t], 900000); if (d.etat !== "ok") throw new Error(`${t} : ${d.message || d.etat}`); return d.rows; };
       const cvq = x.needCvq ? (await L("cvq")).map((r) => ({ chassis: r.CHASSIS, besc: r.BESC || "", description: r.DESCRIPTION || "", poids: r.POIDS || "", date: ddmmIso(r["Date opération CVQ"]) })) : [];
       const dem = x.needDem ? (await L("demandes")).map((r) => r.CHASSIS) : [];
       const enl = x.needEnl ? (await L("removed")).map((r) => r.CHASSIS) : [];
-      // écart : véhicules manifestés sans coche CVQ (recherche du manifeste dans la page Châssis)
       let ecarts = null;
-      if (x.needEcart) { const e = await off("mmteManifesteChassis", [m.numero], 300000); if (e.etat === "ok") ecarts = e.rows.filter((r) => r.cvq === "Non").map((r) => ({ chassis: r.chassis, bl: r.bl, besc: r.besc, enreg: r.enreg, depot: r.depot })); else log(`Écart ${m.numero} : ${e.message || e.etat}`); }
+      if (x.needEcart) { const e = await off("mmteManifesteChassis", [m.numero], 900000); if (e.etat === "ok") ecarts = e.rows.filter((r) => r.cvq === "Non").map((r) => ({ chassis: r.chassis, bl: r.bl, besc: r.besc, enreg: r.enreg, depot: r.depot })); else log(`Écart ${m.numero} : ${e.message || e.etat}`); }
       else if (m.ecart === 0) ecarts = [];
       const parts = []; for (let i = 0; i < cvq.length; i += 400) parts.push(cvq.slice(i, i + 400)); if (!parts.length) parts.push([]);
       for (let i = 0; i < parts.length; i++) {
         const last = i === parts.length - 1;
-        const res = await syncApi("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: !x.prev,
-          totaux: last ? { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves } : null, cvq: parts[i], demandes: last ? dem : [], enleves: last ? enl : [], ...(last && ecarts ? { ecarts } : {}) }] });
+        const res = await syncApi("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: x.initial,
+          totaux: last ? cvqTot(m) : null, cvq: parts[i], demandes: last ? dem : [], enleves: last ? enl : [], ...(last && ecarts ? { ecarts } : {}) }] });
         const r0 = (res || [])[0] || {};
-        if (r0.erreur) throw new Error(`CVQ ${m.numero} : ${r0.erreur}`);
+        if (r0.erreur) throw new Error(r0.erreur);
         sum.cvq.entrees += r0.entrees || 0; sum.cvq.demandes += r0.demandes || 0; sum.cvq.enleves += r0.enleves || 0;
       }
       sum.cvq.manifestes++;
-    }
+    } catch (e) { sum.cvq.erreurs++; log(`CVQ ${p.name} · ${m.numero} : ${e.message || e}`); }
   }
-  log(`CVQ : ${sum.cvq.manifestes} manifeste(s), ${sum.cvq.entrees} entrée(s) au PTU, ${sum.cvq.demandes} départ(s) avec demande, ${sum.cvq.enleves} enlèvement(s) direct(s)`);
+  log(`CVQ : ${sum.cvq.manifestes} manifeste(s) mis à jour, ${sum.cvq.entrees} entrée(s) au PTU, ${sum.cvq.demandes} départ(s) avec demande, ${sum.cvq.enleves} enlèvement(s) direct(s)${sum.cvq.erreurs ? `, ${sum.cvq.erreurs} en erreur` : ""}`);
 }
 // Registres : liste relue chaque semaine, totaux des registres reliés à un parc
 async function syncRegistres(start, log, sum) {

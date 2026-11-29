@@ -279,12 +279,32 @@ const diag = { mmte: null, guce: null };
 // 1.4 : lectures MMTE autres que la recherche (registres…) : même chemin (sans fenêtre, puis onglet MMTE ouvert)
 const MMTE_FNS = new Set(["mmteRegistres", "mmteRegistreTotaux", "mmteRegistrePages", "mmteCvqManifestes", "mmteCvqListe", "mmteDashboard", "mmteManifestes", "mmteManifesteChassis", "mmteChassisPages"]);
 const LONG = 150000;
+// 1.9.2 : une lecture longue ne doit pas tenir le service de l'extension en attente plus de 5 minutes (Chrome l'arrête alors).
+// La page offscreen accuse réception tout de suite, fait la lecture, puis renvoie le résultat par un nouveau message.
+const offJobs = new Map(); let offJobN = 0;
+chrome.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.target !== "sw" || !msg.job) return;
+  const j = offJobs.get(msg.job); if (j) { offJobs.delete(msg.job); clearTimeout(j.timer); clearInterval(j.alive); j.ok(msg.result || { etat: "erreur", message: "Aucune réponse." }); }
+});
+async function offJob(fn, args, t) {
+  await ensureOffscreen();
+  const id = Date.now() + "-" + (++offJobN);
+  return new Promise((ok) => {
+    const alive = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);
+    const timer = setTimeout(() => { offJobs.delete(id); clearInterval(alive); ok({ etat: "erreur", message: "MMTE n'a pas répondu à temps." }); }, t || LONG);
+    offJobs.set(id, { ok, timer, alive });
+    chrome.runtime.sendMessage({ target: "offscreen", job: id, fn, args: args || [] }).then((ack) => {
+      if (!ack || !ack.accepted) { const j = offJobs.get(id); if (j) { offJobs.delete(id); clearTimeout(timer); clearInterval(alive); ok(ack && ack.etat ? ack : { etat: "erreur", message: "Lecture refusée par la page offscreen." }); } }
+    }, (e) => { const j = offJobs.get(id); if (j) { offJobs.delete(id); clearTimeout(timer); clearInterval(alive); ok({ etat: "erreur", message: String((e && e.message) || e).slice(0, 200) }); } });
+  });
+}
+const FN_DELAI = { mmteCvqManifestes: 1200000, mmteManifesteChassis: 900000, mmteCvqListe: 900000, mmteRegistrePages: 600000, mmteChassisPages: 600000, mmteManifestes: 600000 };
 async function runFn(fn, args) {
   await loadMode();
   const job = queues.mmte.then(async () => {
     let r = null;
     if (mode.mmte === "direct") {
-      try { await ensureOffscreen(); r = await withTimeout(chrome.runtime.sendMessage({ target: "offscreen", fn, args }), LONG); }
+      try { r = await offJob(fn, args, FN_DELAI[fn] || LONG); }
       catch (e) { r = { etat: "erreur", message: String((e && e.message) || e).slice(0, 200) }; }
       r = r || { etat: "erreur", message: "Aucune réponse." };
       const broken = r.etat === "erreur" && /offscreen|Receiving end/i.test(r.message || "");
@@ -330,6 +350,18 @@ async function runOn(k, ch) {
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg && msg.target === "offscreen") return; // destiné à la page de lecture
   if (sender && sender.url && sender.url.startsWith(chrome.runtime.getURL("")) && !(msg && msg.from === "options")) return;
+  // 1.9.2 : lecture MMTE longue demandée par l'application : réponse immédiate « en cours », résultat renvoyé à l'onglet ensuite
+  if (msg && msg.op === "mmte" && msg.rid && sender && sender.tab && sender.tab.id != null) {
+    const back = (res) => chrome.tabs.sendMessage(sender.tab.id, { bcrJob: msg.rid, ...res }, { frameId: sender.frameId || 0 }).catch(() => {});
+    (async () => {
+      armIdle();
+      const fn = msg.args && msg.args.fn;
+      if (!MMTE_FNS.has(fn)) throw new Error("LECTURE_INCONNUE");
+      return await runFn(fn, Array.isArray(msg.args.args) ? msg.args.args.slice(0, 6) : []);
+    })().then((data) => back({ ok: true, data }), (e) => back({ ok: false, error: String((e && e.message) || e) }));
+    reply({ ok: true, pending: true });
+    return;
+  }
   (async () => {
     armIdle();
     const op = msg && msg.op;
