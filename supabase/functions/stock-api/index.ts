@@ -252,7 +252,7 @@ async function ptuCvqRun(items: any[], by: { uid: string; name: string }, initia
     if (!m || !m.ptu_id || !m.numero) continue;
     const payload = {
       ptu_id: Number(m.ptu_id), numero: cut(m.numero, 40), navire: cut(m.navire, 80), date: isoDate(m.date) ? m.date : null, mmte_id: Number(m.mmte_id) || null,
-      totaux: m.totaux && typeof m.totaux === "object" ? m.totaux : null, initial: initial || m.initial === true,
+      ...(m.totaux && typeof m.totaux === "object" ? { totaux: m.totaux } : {}), initial: initial || m.initial === true,
       cvq: (Array.isArray(m.cvq) ? m.cvq : []).slice(0, 6000).map((r: any) => ({ chassis: cut(r.chassis, 40), besc: cut(r.besc, 30), description: cut(r.description, 160), poids: cut(r.poids, 12), date: isoDate(r.date) ? r.date : null })),
       demandes: (Array.isArray(m.demandes) ? m.demandes : []).slice(0, 8000).map((c: unknown) => cut(c, 60)),
       enleves: (Array.isArray(m.enleves) ? m.enleves : []).slice(0, 6000).map((c: unknown) => cut(c, 60)),
