@@ -329,7 +329,7 @@ async function runOn(k, ch) {
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg && msg.target === "offscreen") return; // destiné à la page de lecture
-  if (sender && sender.url && sender.url.startsWith(chrome.runtime.getURL(""))) return;
+  if (sender && sender.url && sender.url.startsWith(chrome.runtime.getURL("")) && !(msg && msg.from === "options")) return;
   (async () => {
     armIdle();
     const op = msg && msg.op;
@@ -370,6 +370,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const [mmte, guce] = await Promise.all([one("mmte"), one("guce")]);
       return { mmte, guce, mode, at: new Date().toISOString() };
     }
+    if (String(op || "").startsWith("sync_") || op === "options") return await syncOp(op, msg.args || {});
     throw new Error("OPERATION_INCONNUE");
   })().then((data) => reply({ ok: true, data }), (e) => reply({ ok: false, error: String((e && e.message) || e) }));
   return true;
@@ -386,3 +387,6 @@ chrome.runtime.onInstalled.addListener(async () => {
   const tabs = await chrome.tabs.query({ url: urls }).catch(() => []);
   for (const t of tabs) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["pont.js"] }).catch(() => {});
 });
+
+// 1.6 : poste synchroniseur (lectures programmées, file d'attente, connexion automatique)
+importScripts("sync.js");

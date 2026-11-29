@@ -244,6 +244,68 @@ async function specsEnrich(maxVins: number) {
   return { done, failed, remaining };
 }
 
+// ---- 6.26 : synchronisation MMTE / GUCE ----
+const SYNC_ACTIONS = new Set(["sync_run_start", "sync_run_end", "sync_next", "sync_report", "ptu_cvq_save", "ptu_cvq_state", "mmte_registres", "mmte_registres_save", "mmte_totaux_save", "mmte_sync"]);
+async function sha256hex(t: string) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""); }
+async function identifySync(key: string): Promise<Who & { syncId: number }> {
+  if (key.length < 40) throw new ApiError("CLE_POSTE_INVALIDE", 401);
+  const k = must(await sb.from("sync_keys").select("id,poste,revoked_at").eq("key_hash", await sha256hex(key)).maybeSingle()) as any;
+  if (!k || k.revoked_at) throw new ApiError("CLE_POSTE_INVALIDE", 401);
+  await sb.from("sync_keys").update({ last_seen: new Date().toISOString() }).eq("id", k.id);
+  return { uid: "sync:" + k.id, email: "", name: "Synchronisation · " + k.poste, isAdmin: false, access: "agent", syncId: k.id };
+}
+const FR_MOIS: Record<string, number> = { janvier: 1, fevrier: 2, février: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, aout: 8, août: 8, septembre: 9, octobre: 10, novembre: 11, decembre: 12, décembre: 12 };
+function frDate(x: unknown) {
+  const t = String(x || "").trim().toLowerCase();
+  let m = t.match(/^(\d{1,2})\s+([a-zéû]+)\s+(\d{4})/); if (m && FR_MOIS[m[2]]) return `${m[3]}-${String(FR_MOIS[m[2]]).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  return isoDate(t) ? t : "";
+}
+const cutS = (x: unknown, n: number) => (x == null ? "" : String(x).trim().slice(0, n));
+// valeurs utiles d'une fiche MMTE (+ navire du GUCE), comme dans l'application
+function mmteVals(m: any, g: any) {
+  if (!m || m.etat !== "trouve") return null;
+  const L = m.liste || {}, I = m.info || {}, H = Array.isArray(m.historique) ? m.historique : [];
+  const rec = H.find((h: any) => /RECEPTION/i.test(h && h.etape || ""));
+  const recTxt = rec && rec.existe ? (rec.details || []).join(" ") : "";
+  const recM = recTxt.match(/le (\d{1,2} [a-zéû]+ \d{4}).*?par (.+)$/i);
+  const last = [...H].reverse().find((h: any) => h && h.existe);
+  const u = g && g.etat === "trouve" && (g.unites || [])[0];
+  const all = u ? { ...(u.liste || {}), ...(u.entete || {}), ...(u.unite || {}) } : {};
+  const nk = Object.keys(all).find((x) => /navire|moyen de transport|vessel|nom du mo/i.test(x));
+  return {
+    manifeste: cutS(L["MANIFESTE"], 40), bl: cutS(L["N° NUMÉRO BL"], 40), navire: nk ? cutS(all[nk], 80) : "",
+    date_arrivee: frDate(L["DATE D'ENREGISTREMENT"]), depot: frDate(L["DATE DÉPÔT"] || I["DÉPÔT"]),
+    vehicule: cutS(String(I["MODELE/MARQUE"] || "").replace(/\s+(IN TRANSIT|TRANSIT\s+\S+|COTONOU BENIN)\s*$/i, ""), 120), annee: cutS(I["ANNEE"], 10), poids: cutS(I["POIDS"], 12),
+    besc: cutS(L["BESC"] || I["BESC"], 30), cvq: cutS(L["CVQ"], 10),
+    reception: recM ? `${recM[2].trim()}, constat du ${frDate(recM[1]).split("-").reverse().join("/")}`.slice(0, 160) : "", reception_parc: recM ? cutS(recM[2], 120) : "",
+    statut: last ? cutS(last.etape, 60) : "",
+    historique: H.slice(0, 20).map((h: any) => ({ etape: cutS(h && h.etape, 60), existe: !!(h && h.existe), details: (Array.isArray(h && h.details) ? h.details : []).slice(0, 8).map((t: unknown) => cutS(t, 400)) })),
+  };
+}
+// Fiche MMTE gardée sur le véhicule (data.mmte) ; champs vides complétés et marqués « MMTE » (data.mmte_signe)
+async function vehicleMmteApply(v: any, vals: Record<string, any>, who: Who) {
+  const locked = new Set(v.locked_fields || []);
+  const upd: Record<string, unknown> = {};
+  const completes: string[] = [];
+  for (const k of ["manifeste", "bl", "navire", "date_arrivee"]) if (vals[k] && !v[k] && !locked.has(k) && (k !== "date_arrivee" || isoDate(vals[k]))) { upd[k] = vals[k]; completes.push(k); }
+  if (isoDate(vals.depot) && !v.mmte_depot_date) upd.mmte_depot_date = vals.depot;
+  const data = { ...(v.data || {}) };
+  data.mmte = { ...vals, at: new Date().toISOString(), by: who.name };
+  data.mmte_signe = [...new Set([...(Array.isArray(data.mmte_signe) ? data.mmte_signe : []), ...completes])];
+  must(await sb.from("vehicles").update({ ...upd, data, updated_at: new Date().toISOString() }).eq("id", v.id));
+  if (completes.length) await audit(who, "complement_mmte", "vehicle", v.id, `Complété avec MMTE : ${completes.join(", ")}`, null, upd);
+  return completes;
+}
+// fiche lue par l'extension, réduite à ce qui sert (taille bornée)
+const slimFiche = (r: any) => {
+  if (!r || typeof r !== "object") return null;
+  const obj = (o: any, n: number) => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).slice(0, 60).map(([k, v]) => [cutS(k, 80), cutS(v, n)]));
+  const hist = (h: any) => (Array.isArray(h) ? h : []).slice(0, 25).map((x: any) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x).slice(0, 10).map(([k, v]) => [cutS(k, 40), Array.isArray(v) ? v.slice(0, 10).map((t) => cutS(t, 400)) : typeof v === "boolean" ? v : cutS(v, 400)])) : cutS(x, 400)));
+  return { etat: cutS(r.etat, 20), liste: obj(r.liste, 200), info: obj(r.info, 200), historique: hist(r.historique),
+    unites: (Array.isArray(r.unites) ? r.unites : []).slice(0, 3).map((u: any) => ({ liste: obj(u && u.liste, 200), entete: obj(u && u.entete, 200), unite: obj(u && u.unite, 200), historique: hist(u && u.historique), lien: cutS(u && u.lien, 300) })) };
+};
+
 // 6.25 : un ou plusieurs manifestes du CVQ (lus dans MMTE par l'extension) passés à stock_ptu_cvq, l'un après l'autre
 async function ptuCvqRun(items: any[], by: { uid: string; name: string }, initial: boolean) {
   const cut = (x: unknown, n: number) => (x == null ? "" : String(x).trim().slice(0, n));
@@ -264,9 +326,98 @@ async function ptuCvqRun(items: any[], by: { uid: string; name: string }, initia
   return out;
 }
 const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
+  // ---- 6.26 : synchronisation MMTE / GUCE ----
+  async sync_key_create(p, who) {
+    adminOnly(who);
+    const raw = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const poste = cutS(p.poste, 80) || who.name;
+    must(await sb.from("sync_keys").update({ revoked_at: new Date().toISOString() }).is("revoked_at", null));
+    must(await sb.from("sync_keys").insert({ key_hash: await sha256hex(raw), poste, created_by: who.name }));
+    await audit(who, "poste_synchro", "parametre", null, `Poste synchroniseur : ${poste}`);
+    return { key: raw, poste };
+  },
+  async sync_run_start(p, who: any) {
+    if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    const r = must(await sb.from("sync_runs").insert({ key_id: who.syncId, poste: who.name.replace(/^Synchronisation · /, ""), kind: cutS(p.kind, 20) || "manuel", version: cutS(p.version, 20) }).select("id").single()) as any;
+    // une synchronisation restée « en cours » depuis plus de 4 h est close
+    await sb.from("sync_runs").update({ status: "interrompue", ended_at: new Date().toISOString() }).eq("status", "en_cours").lt("started_at", new Date(Date.now() - 4 * 3600e3).toISOString());
+    const ptus = must(await sb.from("parcs").select("id,name").eq("type", "ptu").is("deleted_at", null).order("name"));
+    const registres = must(await sb.from("mmte_registres").select("*").not("parc_id", "is", null).order("company_name"));
+    const parcs = must(await sb.from("parcs").select("id,name").is("deleted_at", null)) as any[];
+    return { run_id: r.id, ptus, registres, parcs };
+  },
+  async sync_run_end(p, who: any) {
+    if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    const log = (Array.isArray(p.log) ? p.log : []).slice(-300).map((l: unknown) => cutS(l, 300));
+    must(await sb.from("sync_runs").update({ ended_at: new Date().toISOString(), status: ["ok", "erreur", "partielle", "interrompue"].includes(p.status) ? p.status : "ok", summary: p.summary && typeof p.summary === "object" ? p.summary : null, log }).eq("id", Number(p.run_id)).eq("key_id", who.syncId));
+    return { ok: true };
+  },
+  async sync_next(p, who: any) {
+    if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    return must(await sb.rpc("sync_next", { p_limit: Math.min(100, Math.max(1, Number(p.limit) || 25)), p_backfill: !!p.backfill, p_mmte: p.mmte !== false, p_guce: p.guce !== false }));
+  },
+  async sync_report(p, who: any) {
+    agentOnly(who); // poste synchroniseur, ou agent qui vient de lire un châssis en direct avec l'extension
+    const res = (Array.isArray(p.results) ? p.results : []).slice(0, 100);
+    const now = new Date().toISOString();
+    let completes = 0, mmte = 0, guce = 0;
+    for (const r of res) {
+      const ch = String(r.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "");
+      if (ch.length < 6) continue;
+      const row: Record<string, unknown> = { chassis: ch };
+      const okEtat = (e: unknown) => ["trouve", "non_trouve"].includes(String(e));
+      if (r.mmte && okEtat(r.mmte.etat)) { row.mmte = slimFiche(r.mmte); row.mmte_etat = r.mmte.etat; row.mmte_at = now; mmte++; }
+      if (r.guce && okEtat(r.guce.etat)) { row.guce = slimFiche(r.guce); row.guce_etat = r.guce.etat; row.guce_at = now; guce++; }
+      if (Object.keys(row).length > 1) must(await sb.from("sync_chassis").upsert(row, { onConflict: "chassis" }));
+      // fini pour ce châssis si ce qui était demandé a été lu (ou si la lecture n'était pas possible : erreur → reste en file)
+      const doneM = !r.want_mmte || row.mmte_at, doneG = !r.want_guce || row.guce_at;
+      if (doneM && doneG) await sb.from("sync_queue").update({ done_at: now }).eq("chassis", ch).is("done_at", null);
+      else await sb.from("sync_queue").update({ taken_at: null }).eq("chassis", ch).is("done_at", null);
+      const vals = mmteVals(r.mmte, r.guce);
+      if (vals || (r.guce && r.guce.etat === "trouve")) {
+        const v = must(await sb.from("vehicles").select("id,chassis,manifeste,bl,navire,date_arrivee,mmte_depot_date,locked_fields,data").eq("chassis", ch).is("deleted_at", null).maybeSingle()) as any;
+        if (v) {
+          if (vals) completes += (await vehicleMmteApply(v, vals, who)).length;
+          else if (r.guce && r.guce.etat === "trouve") {
+            const u = (r.guce.unites || [])[0] || {};
+            must(await sb.from("vehicles").update({ data: { ...(v.data || {}), guce: { liste: u.liste || {}, at: now } }, updated_at: now }).eq("id", v.id));
+          }
+          if (vals && r.guce && r.guce.etat === "trouve") {
+            const v2 = must(await sb.from("vehicles").select("data").eq("id", v.id).single()) as any;
+            const u = (r.guce.unites || [])[0] || {};
+            must(await sb.from("vehicles").update({ data: { ...(v2.data || {}), guce: { liste: u.liste || {}, at: now } } }).eq("id", v.id));
+          }
+        }
+      }
+    }
+    return { ok: true, mmte, guce, completes };
+  },
+  async sync_enqueue(p, who) {
+    const ch = (Array.isArray(p.chassis) ? p.chassis : [p.chassis]).slice(0, 500).map((c: unknown) => cutS(c, 40));
+    const reason = ["recherche", "import", "cvq", "manuel"].includes(p.reason) ? p.reason : "recherche";
+    const prio = { recherche: 1, manuel: 2, import: 5, cvq: 6 }[reason as string] as number;
+    const n = must(await sb.rpc("sync_enqueue", { p_chassis: ch, p_reason: reason, p_prio: prio, p_by: who.name, p_mmte: p.mmte !== false, p_guce: p.guce !== false }));
+    return { ok: true, n };
+  },
+  async sync_status() {
+    const runs = must(await sb.from("sync_runs").select("id,poste,kind,version,started_at,ended_at,status,summary,log").order("started_at", { ascending: false }).limit(15));
+    const keys = must(await sb.from("sync_keys").select("id,poste,created_by,created_at,last_seen").is("revoked_at", null));
+    const q = must(await sb.from("sync_queue").select("reason,priority").is("done_at", null).limit(5000)) as any[];
+    const par: Record<string, number> = {}; q.forEach((x) => (par[x.reason] = (par[x.reason] || 0) + 1));
+    const cov = must(await sb.rpc("stock_sync_couverture")) as any;
+    return { runs, keys, file: { total: q.length, par }, couverture: cov };
+  },
+  async chassis_info(p) {
+    const ch = String(p.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "");
+    if (ch.length < 6) throw new ApiError("CHASSIS_INVALIDE");
+    const row = must(await sb.from("sync_chassis").select("*").eq("chassis", ch).maybeSingle());
+    const q = must(await sb.from("sync_queue").select("reason,requested_at,taken_at").eq("chassis", ch).is("done_at", null).maybeSingle());
+    return { chassis: ch, fiche: row, file: q };
+  },
   async ptu_cvq_save(p, who) {
     await can(who, "manifestes");
-    const r = await ptuCvqRun(Array.isArray(p.items) ? p.items : [], { uid: who.uid, name: who.name + " (CVQ MMTE)" }, false);
+    const r = await ptuCvqRun(Array.isArray(p.items) ? p.items : [], { uid: who.uid, name: who.name + ((who as any).syncId ? "" : " (CVQ MMTE)") }, false);
+    try { const ch = (Array.isArray(p.items) ? p.items : []).flatMap((m: any) => (Array.isArray(m && m.cvq) ? m.cvq : []).map((x: any) => String(x && x.chassis || ""))).filter((c: string) => c && !/^NON-D/i.test(c)); if (ch.length) await sb.rpc("sync_enqueue_new", { p_chassis: ch.slice(0, 6000), p_reason: "cvq", p_prio: 6, p_by: who.name }); } catch (_e) { /* sans effet sur le CVQ */ }
     const n = r.reduce((a: any, x: any) => ({ e: a.e + (x.entrees || 0), d: a.d + (x.demandes || 0), s: a.s + (x.enleves || 0) }), { e: 0, d: 0, s: 0 });
     if (n.e + n.d + n.s) await audit(who, "ptu_cvq", "parc", null, `CVQ MMTE : ${r.length} manifeste(s), ${n.e} entrée(s), ${n.d} départ(s) avec demande, ${n.s} enlèvement(s) direct(s)`);
     return r;
@@ -415,6 +566,8 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
       await sb.from("chassis_aliases").upsert(ali, { onConflict: "alias" });
       await audit(who, "correction_chassis", "import", res.import_id, `${ali.length} correction(s) de châssis mémorisée(s) : ${ali.slice(0, 5).map((a: any) => a.alias + " → " + a.chassis).join(", ")}${ali.length > 5 ? "…" : ""}`);
     }
+    // 6.26 : nouveaux châssis de l'import lus dans MMTE et le GUCE par le poste synchroniseur
+    try { await sb.rpc("sync_enqueue_new", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "")).filter(Boolean).slice(0, 6000), p_reason: "import", p_prio: 5, p_by: who.name }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
     await audit(who, "import", "import", res.import_id, `${p.parc_name} — stock du ${p.stock_date} — ${p.file_name || ""} : ${res.nb_chassis} châssis, ${res.entrees} entrées, ${res.sorties} sorties, ${res.transferts} transferts`);
     return res;
   },
@@ -655,16 +808,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     for (const [k, n] of [["manifeste", 40], ["bl", 40], ["navire", 80], ["vehicule", 120], ["annee", 10], ["poids", 12], ["besc", 30], ["cvq", 10], ["reception", 160], ["reception_parc", 120], ["statut", 60]] as [string, number][]) vals[k] = cut(m[k], n);
     for (const k of ["date_arrivee", "depot"]) vals[k] = isoDate(m[k]) ? String(m[k]) : "";
     const historique = Array.isArray(m.historique) ? m.historique.slice(0, 20).map((h: any) => ({ etape: cut(h && h.etape, 60), existe: !!(h && h.existe), details: (Array.isArray(h && h.details) ? h.details : []).slice(0, 8).map((t: unknown) => cut(t, 400)) })) : undefined;
-    const locked = new Set(v.locked_fields || []);
-    const upd: Record<string, unknown> = {};
-    const completes: string[] = [];
-    for (const k of ["manifeste", "bl", "navire", "date_arrivee"]) if (vals[k] && !v[k] && !locked.has(k)) { upd[k] = vals[k]; completes.push(k); }
-    if (vals.depot && !v.mmte_depot_date) upd.mmte_depot_date = vals.depot;
-    const data = { ...(v.data || {}) };
-    data.mmte = { ...vals, ...(historique ? { historique } : {}), at: new Date().toISOString(), by: who.name };
-    data.mmte_signe = [...new Set([...(Array.isArray(data.mmte_signe) ? data.mmte_signe : []), ...completes])];
-    must(await sb.from("vehicles").update({ ...upd, data, updated_at: new Date().toISOString() }).eq("id", v.id));
-    if (completes.length) await audit(who, "complement_mmte", "vehicle", v.id, `Complété avec MMTE : ${completes.join(", ")}`, null, upd);
+    const completes = await vehicleMmteApply(v, { ...vals, ...(historique ? { historique } : {}) }, who);
     return { ok: true, completes };
   },
   // ---- Filtres de recherche enregistrés ----
@@ -872,12 +1016,15 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     if (!list.length) return [];
     return must(await sb.rpc("stock_lookup", { p_chassis: list }));
   },
-  async manifests() {
+  async manifests(p) {
     const s = await settingsMap();
+    // 6.26 : par défaut, manifeste MMTE (fiche MMTE ou CVQ) ; « parc » = manifeste déclaré par les parcs
+    if (p && p.source !== "parc") return must(await sb.rpc("stock_manifests_mmte", { p_ref: today(), p_duree: Number(s.duree_sejour) || 365, p_seuil: Number(s.seuil_alerte) || 30, p_mmte: s.source_depot === "mmte" }));
     return must(await sb.rpc("stock_manifests", { p_ref: today(), p_duree: Number(s.duree_sejour) || 365, p_seuil: Number(s.seuil_alerte) || 30, p_mmte: s.source_depot === "mmte" }));
   },
   async manifest_vehicles(p) {
     const m = String(p.manifeste || "");
+    if (p.source !== "parc") return must(await sb.rpc("stock_manifest_vehicles_mmte", { p_manifeste: m }));
     return await fetchAll(() => {
       let q = sb.from("v_stays").select(LIST_COLS).is("exit_date", null);
       q = m === "(manifeste non indiqué)" ? q.or("manifeste.is.null,manifeste.eq.") : q.eq("manifeste", m);
@@ -1330,8 +1477,14 @@ Deno.serve(async (req) => {
       if (!k || body.key !== k) throw new ApiError("NON_AUTORISE", 403);
       return json({ ok: true, data: await specsEnrich(300) });
     }
-    const who = await identify(req, body.token);
     const a = String(body.action || "");
+    // 6.26 : poste synchroniseur (extension 1.6) : clé propre au poste, limitée aux actions de synchronisation
+    if (body.sync_key) {
+      const sw = await identifySync(String(body.sync_key));
+      if (!SYNC_ACTIONS.has(a)) throw new ApiError("NON_AUTORISE", 403);
+      return json({ ok: true, data: await actions[a](body.params || {}, sw) });
+    }
+    const who = await identify(req, body.token);
     const fn = Object.hasOwn(actions, a) ? actions[a] : null;
     if (!fn) throw new ApiError("ACTION_INCONNUE");
     const data = await fn(body.params || {}, who);

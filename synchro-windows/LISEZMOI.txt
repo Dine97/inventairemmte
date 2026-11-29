@@ -1,0 +1,19 @@
+POSTE SYNCHRONISEUR MMTE / GUCE — Bénin Control
+=================================================
+
+But : que l'outil lise MMTE et le GUCE tout seul (5 h et 14 h, plus la file d'attente toutes les 5 minutes),
+même si personne n'a ouvert l'application, et que les fiches soient disponibles sur tous les ordinateurs et téléphones.
+
+1. Installez l'extension « Recherche MMTE et GUCE » version 1.6 dans Chrome (écran Recherche MMTE / GUCE de l'application).
+2. Double-cliquez sur « 1-INSTALLER (double-cliquer).cmd » et répondez aux questions :
+   - adresse du VPN (proposée automatiquement si le client Cisco la connaît), groupe s'il y en a un,
+   - identifiant et mot de passe du VPN : chiffrés par Windows, lisibles seulement par votre compte sur ce PC.
+   Le script crée deux tâches planifiées (« BC Synchro - VPN » et « BC Synchro - Chrome »), règle l'alimentation
+   (pas de veille sur secteur, écran rabattu sans effet, réveil autorisé) et teste la connexion VPN.
+3. Dans Chrome : Paramètres > Système > activez « Continuer à exécuter les applications en arrière-plan ».
+4. Dans l'application : écran « Synchronisation MMTE / GUCE » > « Faire de ce poste le poste synchroniseur »,
+   puis « Réglages : identifiants et horaires » : votre identifiant et mot de passe MMTE et GUCE, « Tester les connexions ».
+
+Le PC doit rester branché. S'il est éteint à l'heure prévue, la synchronisation se fait dès qu'il revient (rattrapage).
+Journal du VPN : %LOCALAPPDATA%\BeninControlSynchro\vpn.log
+Pour tout retirer : supprimez les deux tâches dans le Planificateur de tâches et le dossier %LOCALAPPDATA%\BeninControlSynchro.

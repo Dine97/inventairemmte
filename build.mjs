@@ -36,7 +36,7 @@ if (!sw.includes(`lib/app.css?v=${version}`) || !sw.includes(`lib/stock.js?v=${v
   throw new Error(`service-worker.js : mettez la liste APP_SHELL à la version ${version} (lib/app.css?v=… et lib/stock.js?v=…) et changez CACHE_NAME`);
 
 // 2. Module complet, isolé dans sa propre portée et chargé à la demande
-const MODULE_FILES = ["parser.js", "stock_core.jsx", "stock_views.jsx", "stock_import_admin.jsx", "stock_v2.jsx", "stock_v3.jsx", "stock_v4.jsx", "stock_v5.jsx", "stock_v6.jsx", "stock_v7.jsx", "stock_v8.jsx", "stock_v9.jsx", "stock_v10.jsx", "stock_v11.jsx", "stock_v12.jsx", "stock_v13.jsx", "stock_v14.jsx", "stock_v15.jsx", "stock_v16.jsx", "stock_v17.jsx", "stock_v18.jsx", "stock_v19.jsx"];
+const MODULE_FILES = ["parser.js", "stock_core.jsx", "stock_views.jsx", "stock_import_admin.jsx", "stock_v2.jsx", "stock_v3.jsx", "stock_v4.jsx", "stock_v5.jsx", "stock_v6.jsx", "stock_v7.jsx", "stock_v8.jsx", "stock_v9.jsx", "stock_v10.jsx", "stock_v11.jsx", "stock_v12.jsx", "stock_v13.jsx", "stock_v14.jsx", "stock_v15.jsx", "stock_v16.jsx", "stock_v17.jsx", "stock_v18.jsx", "stock_v19.jsx", "stock_v20.jsx"];
 // version de l'extension Chrome (dossier extension-chrome), affichée par l'assistant d'installation
 const extVersion = JSON.parse(read("extension-chrome/manifest.json")).version;
 const modSrc = MODULE_FILES.map((f) => read("stock-src/" + f)).join("\n").replaceAll("@@EXT_VERSION@@", extVersion);
@@ -85,15 +85,20 @@ function zip(files) {
 const extDir = join(root, "extension-chrome");
 const extZip = zip(readdirSync(extDir).filter((f) => !f.startsWith(".")).sort().map((f) => [f, readFileSync(join(extDir, f))]));
 
+// 6.26 : fichiers Windows du poste synchroniseur (VPN, réveil, Chrome)
+const winDir = join(root, "synchro-windows");
+const winZip = zip(readdirSync(winDir).filter((f) => !f.startsWith(".")).sort().map((f) => [f, readFileSync(join(winDir, f))]));
 const outputs = { "index.html": html, "lib/stock.js": stockJs, "lib/stock-worker.js": workerJs, "lib/app.css": css };
 if (check) {
   const diff = Object.entries(outputs).filter(([p, c]) => { try { return read(p) !== c; } catch { return true; } }).map(([p]) => p);
   try { if (!readFileSync(join(root, "extension/recherche-mmte-guce.zip")).equals(extZip)) diff.push("extension/recherche-mmte-guce.zip"); } catch { diff.push("extension/recherche-mmte-guce.zip"); }
+  try { if (!readFileSync(join(root, "extension/synchro-windows.zip")).equals(winZip)) diff.push("extension/synchro-windows.zip"); } catch { diff.push("extension/synchro-windows.zip"); }
   if (diff.length) { console.error("Fichiers publiés différents des sources : " + diff.join(", ") + "\nLancez « node build.mjs » puis validez le résultat."); process.exit(1); }
   console.log("OK : les fichiers publiés correspondent aux sources (version " + version + ").");
 } else {
   for (const [p, c] of Object.entries(outputs)) writeFileSync(join(root, p), c);
   mkdirSync(join(root, "extension"), { recursive: true });
   writeFileSync(join(root, "extension/recherche-mmte-guce.zip"), extZip);
+  writeFileSync(join(root, "extension/synchro-windows.zip"), winZip);
   console.log(`Version ${version} : index.html ${(html.length / 1024).toFixed(0)} Ko, lib/stock.js ${(stockJs.length / 1024).toFixed(0)} Ko, lib/stock-worker.js ${(workerJs.length / 1024).toFixed(0)} Ko, lib/app.css ${(css.length / 1024).toFixed(0)} Ko, extension ${extVersion} ${(extZip.length / 1024).toFixed(0)} Ko`);
 }

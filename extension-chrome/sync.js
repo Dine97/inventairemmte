@@ -1,0 +1,210 @@
+// ---- 1.6 : poste synchroniseur ----
+// Chargé par background.js. Lectures programmées (5 h complète, 14 h rapide, dimanche : contrôles des parcs), file d'attente
+// traitée en continu, connexion automatique à MMTE et au GUCE. Lecture seule : rien n'est écrit dans MMTE ni dans le GUCE.
+// Les identifiants restent dans chrome.storage.local de ce poste ; seul le résultat des lectures est envoyé à l'application.
+const SYNC_API = "https://hrxldrhfqyxyzsetlamc.supabase.co/functions/v1/stock-api";
+const SYNC_DEF = { enabled: true, h1: "05:00", h2: "14:00", backfill: 2000 };
+let syncRunning = null; // { kind, step, done, total, started }
+
+async function syncCfg() {
+  const o = await chrome.storage.local.get(["synccfg", "synckey", "syncstate"]);
+  return { cfg: { ...SYNC_DEF, ...(o.synccfg || {}) }, key: o.synckey || "", state: o.syncstate || {} };
+}
+async function syncSaveState(patch) {
+  const { state } = await syncCfg();
+  await chrome.storage.local.set({ syncstate: { ...state, ...patch } });
+}
+async function syncApi(action, params, key) {
+  const k = key || (await syncCfg()).key;
+  if (!k) throw new Error("Poste non désigné comme poste synchroniseur.");
+  const r = await withTimeout(fetch(SYNC_API, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ action, sync_key: k, params: params || {} }) }), 200000);
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(j.error || "Erreur du serveur (" + r.status + ")");
+  return j.data;
+}
+async function off(fn, args, t) {
+  await ensureOffscreen();
+  const r = await withTimeout(chrome.runtime.sendMessage({ target: "offscreen", fn, args: args || [] }), t || LONG);
+  return r || { etat: "erreur", message: "Aucune réponse." };
+}
+// session ouverte, sinon connexion automatique avec les identifiants des réglages
+async function syncSession(site, cfg) {
+  const st = await off(site === "mmte" ? "mmteStatus" : "guceStatus", [], 40000).catch((e) => ({ etat: "erreur", message: String(e.message || e) }));
+  if (st.etat === "connecte") return { ok: true, msg: "session déjà ouverte" };
+  if (!cfg[site + "User"] || !cfg[site + "Pass"]) return { ok: false, msg: st.etat === "page_indisponible" ? (st.message || "inaccessible") : "non connecté et identifiants non renseignés" };
+  const r = await off("siteLogin", [site, cfg[site + "User"], cfg[site + "Pass"]], 60000).catch((e) => ({ etat: "erreur", message: String(e.message || e) }));
+  return r.etat === "connecte" ? { ok: true, msg: "connexion automatique réussie" } : { ok: false, msg: r.message || r.etat };
+}
+const ddmmIso = (s) => { const m = String(s || "").match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+const isoDay = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+// CVQ des PTU (même logique que l'écran PTU de l'application)
+async function syncCvq(start, log, sum) {
+  const state = (await syncApi("ptu_cvq_state")) || [];
+  const cut = isoDay(new Date(Date.now() - 90 * 864e5));
+  sum.cvq = { manifestes: 0, entrees: 0, demandes: 0, enleves: 0 };
+  for (const p of start.ptus || []) {
+    const ag = /RORO|RTB/i.test(p.name) ? "RORO" : /MANUTENTION|SOBEMAP/i.test(p.name) ? "SOBEMAP" : p.name;
+    const r = await off("mmteCvqManifestes", [ag, 14]);
+    if (r.etat !== "ok") { log(`CVQ ${p.name} : ${r.message || r.etat}`); continue; }
+    const todo = (r.manifestes || []).filter((m) => m.date >= cut && m.mmte_id && m.vq > 0).map((m) => {
+      const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero); const t = (prev && prev.mmte_totaux) || {};
+      return { m, prev, needCvq: !prev || t.vq !== m.vq, needDem: m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl: m.enleves > 0 && (!prev || t.enleves !== m.enleves) };
+    }).filter((x) => x.needCvq || x.needDem || x.needEnl).sort((a, b) => a.m.date.localeCompare(b.m.date));
+    for (const x of todo) {
+      const m = x.m;
+      syncRunning.step = `CVQ ${p.name} · ${m.numero}`;
+      const L = async (t) => { const d = await off("mmteCvqListe", [m.mmte_id, t]); if (d.etat !== "ok") throw new Error(`CVQ ${m.numero} : ${d.message || d.etat}`); return d.rows; };
+      const cvq = x.needCvq ? (await L("cvq")).map((r) => ({ chassis: r.CHASSIS, besc: r.BESC || "", description: r.DESCRIPTION || "", poids: r.POIDS || "", date: ddmmIso(r["Date opération CVQ"]) })) : [];
+      const dem = x.needDem ? (await L("demandes")).map((r) => r.CHASSIS) : [];
+      const enl = x.needEnl ? (await L("removed")).map((r) => r.CHASSIS) : [];
+      const parts = []; for (let i = 0; i < cvq.length; i += 400) parts.push(cvq.slice(i, i + 400)); if (!parts.length) parts.push([]);
+      for (let i = 0; i < parts.length; i++) {
+        const last = i === parts.length - 1;
+        const res = await syncApi("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: !x.prev,
+          totaux: last ? { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves } : null, cvq: parts[i], demandes: last ? dem : [], enleves: last ? enl : [] }] });
+        const r0 = (res || [])[0] || {};
+        if (r0.erreur) throw new Error(`CVQ ${m.numero} : ${r0.erreur}`);
+        sum.cvq.entrees += r0.entrees || 0; sum.cvq.demandes += r0.demandes || 0; sum.cvq.enleves += r0.enleves || 0;
+      }
+      sum.cvq.manifestes++;
+    }
+  }
+  log(`CVQ : ${sum.cvq.manifestes} manifeste(s), ${sum.cvq.entrees} entrée(s) au PTU, ${sum.cvq.demandes} départ(s) avec demande, ${sum.cvq.enleves} enlèvement(s) direct(s)`);
+}
+// Registres : liste relue chaque semaine, totaux des registres reliés à un parc
+async function syncRegistres(start, log, sum) {
+  const regs = start.registres || [];
+  const old = !regs.length || Date.now() - Math.max(...regs.map((r) => Date.parse(r.vu_at) || 0)) > 7 * 864e5;
+  if (old) {
+    const d = await off("mmteRegistres", [], 200000);
+    if (d.etat === "ok") { await syncApi("mmte_registres_save", { registres: d.registres.map((r) => ({ ...r, parc_id: null })) }); log(`Registres : liste relue (${d.registres.length})`); }
+  }
+  let n = 0, buf = [];
+  for (const r of regs) {
+    syncRunning.step = `Registre ${r.company_name}`;
+    const t = await off("mmteRegistreTotaux", [r, ["entrees", "attente_entree", "attente_sortie", "sorties", "transferees", "a_regulariser"]], 120000).catch(() => null);
+    if (t && t.etat === "ok") { buf.push({ company_id: r.company_id, totaux: t.totaux }); n++; }
+    if (buf.length >= 5) { await syncApi("mmte_totaux_save", { items: buf }); buf = []; }
+  }
+  if (buf.length) await syncApi("mmte_totaux_save", { items: buf });
+  sum.registres = n;
+  log(`Registres : totaux de ${n} registre(s) sur ${regs.length}`);
+}
+// File d'attente : châssis recherchés, imports, CVQ, puis rattrapage (fiches MMTE manquantes)
+async function syncQueue(ses, log, sum, opt) {
+  const t0 = Date.now();
+  sum.fiches = sum.fiches || { mmte: 0, guce: 0, completes: 0 };
+  let backfillLeft = opt.backfill || 0;
+  for (;;) {
+    if (Date.now() - t0 > opt.budget) { log("File d'attente : temps imparti atteint, la suite au prochain passage"); break; }
+    const items = await syncApi("sync_next", { limit: 20, backfill: backfillLeft > 0, mmte: ses.mmte, guce: ses.guce });
+    if (!items || !items.length) break;
+    const results = [];
+    for (const it of items) {
+      syncRunning.step = `Fiche ${it.chassis}`;
+      const r = { chassis: it.chassis, want_mmte: it.want_mmte, want_guce: it.want_guce };
+      if (it.want_mmte) r.mmte = await off("mmteSearch", [it.chassis], 60000).catch((e) => ({ etat: "erreur", message: String(e.message || e) }));
+      if (it.want_guce) r.guce = await off("guceSearch", [it.chassis], 60000).catch((e) => ({ etat: "erreur", message: String(e.message || e) }));
+      if (r.mmte && r.mmte.etat === "non_connecte") ses.mmte = (await syncSession("mmte", opt.cfg)).ok;
+      if (r.guce && r.guce.etat === "non_connecte") ses.guce = (await syncSession("guce", opt.cfg)).ok;
+      results.push(r);
+      if (it.reason === "rattrapage") backfillLeft--;
+      syncRunning.done++;
+    }
+    const rep = await syncApi("sync_report", { results });
+    sum.fiches.mmte += rep.mmte || 0; sum.fiches.guce += rep.guce || 0; sum.fiches.completes += rep.completes || 0;
+    if (!ses.mmte && !ses.guce) { log("File d'attente : plus aucune session ouverte"); break; }
+  }
+  if (sum.fiches.mmte || sum.fiches.guce) log(`Fiches : ${sum.fiches.mmte} MMTE, ${sum.fiches.guce} GUCE, ${sum.fiches.completes} champ(s) complété(s)`);
+}
+// Dimanche : contrôle complet de chaque parc avec son registre (onglet Entrées), enregistré dans l'historique des contrôles
+async function syncControles(start, log, sum) {
+  const parcs = {}; (start.parcs || []).forEach((p) => (parcs[p.id] = p.name));
+  const byParc = {}; (start.registres || []).forEach((r) => { if (r.parc_id) (byParc[r.parc_id] = byParc[r.parc_id] || []).push(r); });
+  sum.controles = 0;
+  for (const [pid, regs] of Object.entries(byParc)) {
+    const name = parcs[pid]; if (!name || regs.length !== 1) continue;
+    const co = regs[0]; const all = new Map();
+    syncRunning.step = `Contrôle ${name}`;
+    const first = await off("mmteRegistrePages", [co, "entrees", 1, 1, ""], 90000);
+    if (first.etat !== "ok") { log(`Contrôle ${name} : ${first.message || first.etat}`); continue; }
+    const add = (rows) => rows.forEach((r) => { const c = String(r["N° CHÂSSIS"] || "").toUpperCase().replace(/^NON-D[ÉE]BARQU[ÉE]-/, "").replace(/[^A-Z0-9]/g, ""); if (c.length >= 6) all.set(c, r); });
+    add(first.rows);
+    for (let a = 2; a <= first.pages; a += 15) { const d = await off("mmteRegistrePages", [co, "entrees", a, Math.min(first.pages, a + 14), ""], 170000); if (d.etat !== "ok") break; add(d.rows); }
+    const frd = (x) => { const m = String(x || "").toLowerCase().match(/^(\d{1,2})\s+([a-zéû]+)\s+(\d{4})/); const M = { janvier: 1, février: 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, août: 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, décembre: 12, decembre: 12 }; return m && M[m[2]] ? `${m[3]}-${String(M[m[2]]).padStart(2, "0")}-${m[1].padStart(2, "0")}` : null; };
+    const rows = [...all.entries()].map(([c, r]) => ({ chassis: c, depot: frd(r["DATE DÉPÔT"]), entry: null, registred: frd(r["DATE D'ENREGISTREMENT"]), data: { bl: r["N° NUMÉRO BL"] || "", besc: r["BESC"] || "", navire: "", manifeste: "", description: "" } }));
+    await syncApi("mmte_sync", { rows, parc_names: [name], tous: false, source: `Registre MMTE « ${co.company_name} » — synchronisation du ${new Date().toLocaleString("fr-FR")}` });
+    sum.controles++;
+  }
+  log(`Contrôles complets : ${sum.controles} parc(s)`);
+}
+
+async function syncRun(kind) {
+  if (syncRunning) return { ok: false, message: "Une synchronisation est déjà en cours." };
+  const { cfg, key } = await syncCfg();
+  if (!key) return { ok: false, message: "Poste non désigné comme poste synchroniseur." };
+  syncRunning = { kind, step: "démarrage", done: 0, started: new Date().toISOString() };
+  const lines = []; const log = (t) => { lines.push(`${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} ${t}`); };
+  const sum = {}; let status = "ok"; let start = null;
+  try {
+    start = await syncApi("sync_run_start", { kind, version: chrome.runtime.getManifest().version });
+    const m = await syncSession("mmte", cfg); log(`MMTE : ${m.msg}`);
+    const g = await syncSession("guce", cfg); log(`GUCE : ${g.msg}`);
+    const ses = { mmte: m.ok, guce: g.ok };
+    if (!m.ok && !g.ok) throw new Error("Ni MMTE ni le GUCE ne sont accessibles (VPN non connecté ?).");
+    if (!m.ok || !g.ok) status = "partielle";
+    if (m.ok && kind !== "continu") {
+      try { await syncCvq(start, log, sum); } catch (e) { status = "partielle"; log("CVQ interrompu : " + (e.message || e)); }
+      try { await syncRegistres(start, log, sum); } catch (e) { status = "partielle"; log("Registres interrompus : " + (e.message || e)); }
+    }
+    await syncQueue(ses, log, sum, { cfg, backfill: kind === "complete" ? cfg.backfill : kind === "manuel" ? 200 : 0, budget: kind === "complete" ? 3 * 3600e3 : kind === "continu" ? 4 * 60e3 : 45 * 60e3 });
+    if (m.ok && (kind === "dimanche" || (kind === "complete" && new Date().getDay() === 0))) {
+      try { await syncControles(start, log, sum); } catch (e) { status = "partielle"; log("Contrôles interrompus : " + (e.message || e)); }
+    }
+  } catch (e) { status = "erreur"; log("Erreur : " + (e.message || e)); }
+  const ended = new Date().toISOString();
+  if (start && start.run_id && (kind !== "continu" || lines.length > 2 || status !== "ok")) await syncApi("sync_run_end", { run_id: start.run_id, status, summary: sum, log: lines }).catch(() => {});
+  const last = { kind, status, started: syncRunning.started, ended, summary: sum, log: lines.slice(-12) };
+  syncRunning = null;
+  const { state } = await syncCfg();
+  const days = { ...(state.days || {}) };
+  if (kind === "complete" || kind === "rapide") days[kind] = isoDay(new Date());
+  await syncSaveState({ last, days, [kind === "continu" ? "lastContinu" : "lastRun"]: last });
+  return { ok: status !== "erreur", status, summary: sum, log: lines };
+}
+
+// Toutes les 5 minutes : heure prévue atteinte et pas encore faite aujourd'hui → complète / rapide (rattrapage compris) ; sinon file d'attente
+async function syncTick() {
+  const { cfg, key, state } = await syncCfg();
+  if (!key || !cfg.enabled || syncRunning) return;
+  const now = new Date(), hm = now.toTimeString().slice(0, 5), today = isoDay(now), days = state.days || {};
+  if (hm >= cfg.h1 && days.complete !== today) return syncRun("complete");
+  if (hm >= cfg.h2 && days.rapide !== today) return syncRun("rapide");
+  return syncRun("continu");
+}
+chrome.alarms.create("bc-sync", { periodInMinutes: 5 });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "bc-sync") syncTick().catch(() => {}); });
+chrome.runtime.onStartup.addListener(() => { chrome.alarms.create("bc-sync", { periodInMinutes: 5 }); setTimeout(() => syncTick().catch(() => {}), 60000); });
+
+// opérations demandées par l'application (pont) ou par la page de réglages
+async function syncOp(op, args) {
+  if (op === "sync_config") {
+    const k = String((args && args.key) || "");
+    if (k.length < 40) throw new Error("CLE_INVALIDE");
+    await chrome.storage.local.set({ synckey: k });
+    return { ok: true };
+  }
+  if (op === "sync_state") {
+    const { cfg, key, state } = await syncCfg();
+    return { designated: !!key, enabled: cfg.enabled, h1: cfg.h1, h2: cfg.h2, hasMmte: !!(cfg.mmteUser && cfg.mmtePass), hasGuce: !!(cfg.guceUser && cfg.gucePass), running: syncRunning, last: state.lastRun || null, lastContinu: state.lastContinu || null, days: state.days || {} };
+  }
+  if (op === "sync_now") { const kind = ["complete", "rapide", "manuel", "dimanche"].includes(args && args.kind) ? args.kind : "manuel"; syncRun(kind); return { ok: true, started: true }; }
+  if (op === "sync_test") {
+    const { cfg } = await syncCfg();
+    const [m, g] = [await syncSession("mmte", cfg), await syncSession("guce", cfg)];
+    return { mmte: m, guce: g };
+  }
+  if (op === "options") { chrome.runtime.openOptionsPage(); return { ok: true }; }
+  throw new Error("OPERATION_INCONNUE");
+}

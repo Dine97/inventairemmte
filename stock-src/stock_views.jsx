@@ -60,6 +60,7 @@ function StkApp({ parcsList, isAdmin, section, setSection, userName }) {
   else if (section === "suivis") body = <StkSuivis />;
   else if (section === "technique") body = <StkTechSearch />;
   else if (section === "parcs") body = <StkParcsScreen />;
+  else if (section === "synchro") body = <StkSyncScreen />;
   else if (section === "plateformes") body = <StkPlatformSearch />;
   else if (section === "search") body = <StkSearch key={JSON.stringify(searchPreset)} preset={searchPreset} />;
   else if (section === "rapport") body = <StkReport />;
@@ -459,6 +460,7 @@ function StkSearch({ preset }) {
       <div className="pt-3 mt-3 border-t border-slate-100"><StkSavedFilters current={f} onApply={applySaved} /></div>
     </StkCard>
     {err && <StkMsg tone="err">{err}</StkMsg>}
+    {rows && (() => { const c = stkNormChassis(lastQ); return c.length >= 11 && /\d/.test(c) && /[A-Z]/.test(c) ? <StkChassisLive key={c} chassis={c} row={rows.find((r) => r.chassis === c) || null} /> : null; })()}
     {rows && (() => { const c = stkNormChassis(lastQ); return c.length >= 6 && /\d/.test(c) && !rows.some((r) => r.chassis === c) ? <StkUnknownChassis chassis={c} partial={rows.length} /> : null; })()}
     {rows && <StkCard className="p-4 md:p-5">
       <div className="flex items-center gap-2 mb-3"><div className="font-bold text-[#0B1F38] flex-1">{rows.length.toLocaleString("fr-FR")} véhicule(s){rows.length >= 2000 ? " (2 000 premiers — affinez la recherche)" : ""}</div><StkExportBar disabled={!rows.length} onXlsx={() => exp("x")} onPdf={() => exp("p")} /></div>

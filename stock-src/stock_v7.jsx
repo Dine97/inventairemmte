@@ -108,15 +108,19 @@ function StkManifests() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(null);
   const [detail, setDetail] = useState(null);
-  useEffect(() => { stkCall("manifests", {}).then(setRows).catch((e) => setErr(stkErrText(e))); }, []);
+  const [src, setSrc] = useState("mmte"); // 6.26 : manifeste MMTE par défaut
+  const isM = src === "mmte";
+  useEffect(() => { setRows(null); stkCall("manifests", { source: src }).then(setRows).catch((e) => setErr(stkErrText(e))); }, [src]);
   const openM = async (m) => {
     setOpen(m); setDetail(null);
-    try { setDetail(await stkCall("manifest_vehicles", { manifeste: m })); } catch (e) { setErr(stkErrText(e)); }
+    try { setDetail(await stkCall("manifest_vehicles", { manifeste: m, source: src })); } catch (e) { setErr(stkErrText(e)); }
   };
+  const nonLu = isM && rows ? rows.find((r) => r.manifeste.startsWith("(")) : null;
+  const totAll = rows ? rows.reduce((a, r) => a + +r.presents, 0) : 0;
   const Q = q.trim().toUpperCase();
   const list = (rows || []).filter((r) => !Q || r.manifeste.includes(Q) || (r.navires || []).some((n) => String(n).includes(Q)));
   const tot = list.reduce((a, r) => ({ v: a.v + +r.presents, d: a.d + +r.depot }), { v: 0, d: 0 });
-  const arr = (r) => (r.arrivee_min === r.arrivee_max ? stkFmt(r.arrivee_min) : `${stkFmt(r.arrivee_min)} → ${stkFmt(r.arrivee_max)}`);
+  const arr = (r) => (isM && r.date_mmte ? stkFmt(r.date_mmte) : r.arrivee_min === r.arrivee_max ? stkFmt(r.arrivee_min) : `${stkFmt(r.arrivee_min)} → ${stkFmt(r.arrivee_max)}`);
   const exportAll = () => stkExportXlsx(`Manifestes_${stkToday()}`, "Véhicules en parc par manifeste", [`Au ${stkFmt(stkToday())}`], [
     { h: "Manifeste", k: "manifeste", w: 18 }, { h: "Navire", x: (r) => (r.navires || []).join(", "), w: 26 }, { h: "En parc", k: "presents" }, { h: "BL", k: "nb_bl" },
     { h: "Parcs", x: (r) => (r.parcs || []).join(", "), w: 40 }, { h: "Arrivée", x: arr, w: 24 }, { h: "Premier dépôt", x: (r) => stkFmt(r.depot_min) },
@@ -124,15 +128,19 @@ function StkManifests() {
   ], list);
   const exportDetail = () => detail && stkExportXlsx(`Manifeste_${open}_${stkToday()}`, `Manifeste ${open} — véhicules en parc`, [`Au ${stkFmt(stkToday())}`, `${detail.length} véhicule(s)`], [{ h: "Parc", k: "parc" }].concat(stkExportCols(cfg, stkToday())), detail);
   return <>
-    <StkPageHead title="Vue par manifeste" sub="Véhicules encore présents dans les parcs, regroupés par manifeste (unique pour chaque escale, alors qu'un navire peut revenir plusieurs fois) : navire, parcs, arrivée et date de dépôt." right={rows && rows.length ? <StkBtn small onClick={exportAll}><Download size={14} /> Excel</StkBtn> : null} />
-    <StkCard className="p-4 flex flex-wrap gap-3 items-center"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer : n° de manifeste ou navire" className={`${stkInput} max-w-sm`} data-testid="manifests-filter" /><div className="text-sm text-slate-600">{list.length} manifeste(s) · {tot.v.toLocaleString("fr-FR")} véhicule(s) en parc · {tot.d.toLocaleString("fr-FR")} en dépôt</div></StkCard>
+    <StkPageHead title="Vue par manifeste" sub={isM ? "Véhicules encore présents (parcs et PTU), regroupés selon leur manifeste dans MMTE (fiche MMTE ou CVQ) : navire et date d'enregistrement officiels, chiffres vus à quai du CVQ, et écart avec le manifeste déclaré par le parc." : "Véhicules encore présents dans les parcs, regroupés par le manifeste déclaré par les parcs : navire, parcs, arrivée et date de dépôt."} right={rows && rows.length ? <StkBtn small onClick={exportAll}><Download size={14} /> Excel</StkBtn> : null} />
+    <StkCard className="p-4 flex flex-wrap gap-3 items-center"><div className="inline-flex bg-[#F1F5FA] rounded-xl p-1" data-testid="manifests-source">{[["mmte", "Manifestes MMTE (vraies données)"], ["parc", "Déclarés par les parcs"]].map(([k, l]) => <button key={k} type="button" onClick={() => { setSrc(k); setOpen(null); }} className={`px-3 py-1.5 rounded-lg text-sm font-bold ${src === k ? "bg-[#123A66] text-white" : "text-slate-600"}`}>{l}</button>)}</div><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer : n° de manifeste ou navire" className={`${stkInput} max-w-sm`} data-testid="manifests-filter" /><div className="text-sm text-slate-600">{list.length} manifeste(s) · {tot.v.toLocaleString("fr-FR")} véhicule(s) en parc · {tot.d.toLocaleString("fr-FR")} en dépôt</div></StkCard>
     {err && <StkMsg tone="err">{err}</StkMsg>}
+    {isM && nonLu && <StkMsg tone="info" data-testid="manifests-nonlu"><b>{Number(nonLu.presents).toLocaleString("fr-FR")}</b> véhicule(s) sur {totAll.toLocaleString("fr-FR")} n'ont pas encore leur manifeste lu dans MMTE : ils se rangent sous leur vrai manifeste au fur et à mesure du CVQ et de la synchronisation (écran « Synchronisation MMTE / GUCE »).</StkMsg>}
     {!rows ? <StkLoading /> : <StkCard className="p-0 overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm min-w-[880px]" data-testid="manifests-table">
-      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-200"><th className="py-2 px-3">Manifeste</th><th className="px-2">Navire</th><th className="px-2 text-right">En parc</th><th className="px-2">Parcs</th><th className="px-2">Arrivée</th><th className="px-2">Premier dépôt</th><th className="px-2 text-right">En dépôt</th><th className="px-2 text-right">&lt; {cfg.seuil} j</th></tr></thead>
+      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-200"><th className="py-2 px-3">Manifeste</th><th className="px-2">Navire</th><th className="px-2 text-right">En parc</th>{isM && <th className="px-2 text-right">Vus à quai (MMTE)</th>}{isM && <th className="px-2 text-right">Au PTU</th>}{isM && <th className="px-2 text-right">Manifeste ≠ parc</th>}<th className="px-2">Parcs</th><th className="px-2">Arrivée</th><th className="px-2">Premier dépôt</th><th className="px-2 text-right">En dépôt</th><th className="px-2 text-right">&lt; {cfg.seuil} j</th></tr></thead>
       <tbody>{list.slice(0, 1000).map((r) => <tr key={r.manifeste} className="border-b border-slate-100 hover:bg-[#F4F8FC] cursor-pointer" onClick={() => openM(r.manifeste)}>
         <td className="py-2 px-3 font-plex-mono font-bold text-[#1B4F8C]">{r.manifeste}<div className="text-[11px] font-sans font-normal text-slate-500">{r.nb_bl} BL</div></td>
         <td className="px-2 text-xs">{(r.navires || []).join(", ") || "—"}</td>
         <td className="px-2 text-right font-plex-mono font-bold">{r.presents}</td>
+        {isM && <td className="px-2 text-right font-plex-mono text-[#3C3489]">{r.vus_a_quai != null ? r.vus_a_quai : "—"}</td>}
+        {isM && <td className="px-2 text-right font-plex-mono">{+r.au_ptu || "—"}</td>}
+        {isM && <td className={`px-2 text-right font-plex-mono ${+r.ecart_parc ? "text-rose-700 font-bold" : "text-slate-400"}`} title={+r.complete_mmte ? `${r.complete_mmte} sans manifeste chez le parc` : ""}>{+r.ecart_parc || "—"}</td>}
         <td className="px-2 text-xs">{(r.parcs || []).join(", ")}{r.nb_parcs > 12 ? "…" : ""}</td>
         <td className="px-2 text-xs whitespace-nowrap">{arr(r)}</td>
         <td className="px-2 text-xs whitespace-nowrap">{stkFmt(r.depot_min)}</td>
@@ -144,6 +152,7 @@ function StkManifests() {
         { key: "chassis", label: "Châssis", render: (r) => <span className="font-plex-mono font-bold">{r.chassis}</span> },
         { key: "veh", label: "Véhicule", render: (r) => stkVeh(r) },
         { key: "parc", label: "Parc" },
+        ...(isM ? [{ key: "manifeste_parc", label: "Manifeste déclaré par le parc", render: (r) => !r.manifeste_parc ? <i className="text-slate-400">non donné</i> : r.manifeste_parc === open ? <span className="text-emerald-700 font-semibold">{r.manifeste_parc} ✔</span> : <span className="text-rose-700 font-bold">{r.manifeste_parc} ≠</span> }] : []),
         { key: "navire", label: "Navire" },
         { key: "bl", label: "BL" },
         { key: "date_arrivee", label: "Arrivée", render: (r) => stkFmt(r.date_arrivee) },

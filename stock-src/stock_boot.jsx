@@ -51,7 +51,7 @@ function stkErrText(e) {
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return STK_ERR.RESEAU;
   return "Erreur : " + m;
 }
-const STK_SLOW = { ptu_cvq_save: 180e3, ptu_cvq_state: 60e3, vehicle_mmte_save: 60e3, commit_import: 180e3, export_all: 180e3, stock_at: 90e3, mmte_sync: 120e3, merge: 90e3, cancel_import: 90e3, restore_import: 90e3, upload_file: 90e3 };
+const STK_SLOW = { sync_status: 60e3, sync_report: 60e3, ptu_cvq_save: 180e3, ptu_cvq_state: 60e3, vehicle_mmte_save: 60e3, commit_import: 180e3, export_all: 180e3, stock_at: 90e3, mmte_sync: 120e3, merge: 90e3, cancel_import: 90e3, restore_import: 90e3, upload_file: 90e3 };
 async function stkCall(action, params, retried, timeoutMs) {
   const u = auth.currentUser;
   if (!u) throw new Error("NON_CONNECTE");
@@ -104,6 +104,7 @@ const StkIc = {
 const STK_SECTIONS = [
   { key: "dash", label: "Tableau de bord", Ic: (p) => <StkIc.Grid {...p} /> },
   { key: "parcs", label: "Parcs", Ic: (p) => <StkIc.Pin {...p} /> },
+  { key: "synchro", label: "Synchronisation MMTE / GUCE", Ic: (p) => <RefreshCw {...p} /> },
   { key: "rapport", label: "Rapport hebdomadaire", Ic: (p) => <FileSpreadsheet {...p} /> },
   { key: "search", label: "Recherche avancée", Ic: (p) => <Search {...p} /> },
   { key: "liste", label: "Recherche par liste", Ic: (p) => <ClipboardPaste {...p} /> },

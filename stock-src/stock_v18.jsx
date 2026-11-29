@@ -42,7 +42,8 @@ function StkMmteCompare({ v, parcName, auto, onSaved }) {
     setBusy(true); setErr("");
     try {
       const d = await stkBcrCall("search", { chassis: v.chassis }, 120000);
-      setRes(d);
+      setRes(d); setFicheAt(null);
+      if (stkCanEdit(C) && d && d.mmte && ["trouve", "non_trouve"].includes(d.mmte.etat)) stkCall("sync_report", { results: [{ chassis: v.chassis, mmte: d.mmte, guce: d.guce, want_mmte: true, want_guce: true }] }).catch(() => {});
       const m = d && d.mmte;
       if (m && m.etat === "non_connecte") setErr("Vous n'êtes pas connecté à MMTE dans ce navigateur : ouvrez MMTE, connectez-vous, puis relancez.");
       else if (m && m.etat === "non_trouve") setErr("Ce châssis n'existe pas dans MMTE.");
@@ -55,9 +56,19 @@ function StkMmteCompare({ v, parcName, auto, onSaved }) {
     } catch (e) { setErr(String(e.message || e)); }
     setBusy(false);
   };
-  useEffect(() => { if (auto && ver) read(); }, []);
+  const [ficheAt, setFicheAt] = useState(null);
+  // 6.26 : fiche enregistrée (poste synchroniseur) affichée d'abord ; relue en direct si elle a plus de 12 h (ou demandée au poste synchroniseur)
+  useEffect(() => {
+    if (!v || !v.chassis) return;
+    stkCall("chassis_info", { chassis: v.chassis }).then((info) => {
+      const f = info && info.fiche;
+      if (f && f.mmte && f.mmte.etat === "trouve") { setRes((r) => r || { mmte: f.mmte, guce: f.guce }); setFicheAt(f.mmte_at); }
+      const stale = !f || !f.mmte_at || Date.now() - Date.parse(f.mmte_at) > 12 * 3600e3;
+      if (auto || stale) { if (stkBcrVersion()) read(); else stkCall("sync_enqueue", { chassis: [v.chassis], reason: "recherche" }).catch(() => {}); }
+    }).catch(() => { if (auto && ver) read(); });
+  }, [v && v.chassis]);
   const vals = res ? stkMmteVals(res.mmte, res.guce) : stored;
-  const at = res ? new Date().toISOString() : stored && stored.at;
+  const at = res ? ficheAt || new Date().toISOString() : stored && stored.at;
   const signe = new Set(((v && v.data && v.data.mmte_signe) || []).concat((saved && saved.completes) || []));
   const ourDepot = v && v.date_arrivee ? stkAddDays(v.date_arrivee, cfg.duree) : null;
   const rows = !vals ? [] : [

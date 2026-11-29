@@ -370,8 +370,38 @@ async function mmteCvqListe(id, type) {
   return { etat: "ok", type: t, total, rows };
 }
 
+// ---- 1.6 : connexion automatique (poste synchroniseur) avec l'identifiant saisi par l'utilisateur dans les réglages ----
+// Formulaire de connexion lu tel quel : champ mot de passe, premier champ texte / e-mail pour l'identifiant, champs cachés conservés.
+async function siteLogin(site, user, pass) {
+  if (!user || !pass) return { etat: "non_connecte", message: "Identifiant ou mot de passe non renseigné dans les réglages de l'extension." };
+  const start = site === "mmte" ? MMTE + "/login" : GUCE + "/list";
+  const r = await get(start);
+  if (!r) return KO((site === "mmte" ? "MMTE" : "Le GUCE") + " est inaccessible (réseau" + (site === "mmte" ? " ou VPN non connecté" : "") + ").");
+  const doc = parse(await r.text());
+  const pw = doc.querySelector("input[type=password]");
+  if (!pw) { mmteCtx = null; guceCtx = null; return site === "mmte" ? mmteStatus() : guceStatus(); }
+  const form = pw.closest("form") || doc.querySelector("form");
+  const fd = new URLSearchParams();
+  let userSet = false;
+  [...form.querySelectorAll("input, select")].forEach((i) => {
+    const n = i.getAttribute("name"); if (!n) return;
+    const t = (i.getAttribute("type") || "text").toLowerCase();
+    if (t === "password") fd.set(n, pass);
+    else if (!userSet && ["text", "email"].includes(t)) { fd.set(n, user); userSet = true; }
+    else if (t === "checkbox" || t === "radio") { if (i.hasAttribute("checked") || /remember/i.test(n)) fd.set(n, i.getAttribute("value") || "on"); }
+    else if (t !== "submit" && t !== "button" && t !== "image") fd.set(n, i.value || i.getAttribute("value") || "");
+  });
+  const action = new URL(form.getAttribute("action") || r.url, r.url).href;
+  const csrf = (doc.querySelector("meta[name=csrf-token]") || {}).content;
+  const res = await get(action, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", ...(csrf ? { "X-CSRF-TOKEN": csrf } : {}) }, body: fd.toString() });
+  mmteCtx = null; guceCtx = null;
+  if (!res) return KO("Pas de réponse à la connexion.");
+  const st = site === "mmte" ? await mmteStatus() : await guceStatus();
+  return st.etat === "connecte" ? st : { etat: "non_connecte", message: "Connexion refusée : vérifiez l'identifiant et le mot de passe dans les réglages de l'extension." };
+}
+
 // Vérification de connexion (assistant d'installation) : la page de recherche s'ouvre-t-elle avec la session ?
 async function mmteStatus() { const c = await mmteContext(true); return c.etat ? c : { etat: "connecte" }; }
 async function guceStatus() { const c = await guceContext(true); return c.etat ? c : { etat: "connecte" }; }
-self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages, mmteCvqManifestes, mmteCvqListe };
+self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages, mmteCvqManifestes, mmteCvqListe, siteLogin };
 })();

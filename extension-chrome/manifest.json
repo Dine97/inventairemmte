@@ -2,13 +2,14 @@
   "manifest_version": 3,
   "name": "Bénin Control — Recherche MMTE et GUCE",
   "short_name": "Recherche MMTE GUCE",
-  "version": "1.5.0",
-  "description": "Recherche des châssis dans MMTE et le GUCE pour l'application Inventaire MMTE. Lecture seule, avec vos propres connexions.",
+  "version": "1.6.0",
+  "description": "Recherche et synchronisation des châssis avec MMTE et le GUCE pour l'application Inventaire MMTE. Lecture seule.",
   "permissions": [
     "scripting",
     "tabs",
     "offscreen",
-    "storage"
+    "storage",
+    "alarms"
   ],
   "host_permissions": [
     "https://mmte.benincontrol.com/*",
@@ -39,5 +40,6 @@
   "icons": {
     "128": "icone128.png",
     "48": "icone48.png"
-  }
+  },
+  "options_page": "options.html"
 }

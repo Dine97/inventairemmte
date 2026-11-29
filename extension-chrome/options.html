@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Réglages — Synchronisation MMTE et GUCE</title>
+<style>
+body{font:15px/1.45 "Segoe UI",system-ui,sans-serif;background:#F1F5FA;color:#0B1F38;margin:0;padding:28px}
+.w{max-width:760px;margin:auto}h1{font-size:22px;margin:0 0 4px}.s{color:#5B6B82;margin:0 0 18px}
+.c{background:#fff;border:1px solid #E1EAF4;border-radius:16px;padding:18px 20px;margin-bottom:14px}
+.c h2{font-size:16px;margin:0 0 10px;color:#123A66}label{display:block;font-size:12px;font-weight:700;color:#5B6B82;margin:8px 0 3px}
+input[type=text],input[type=password],input[type=time]{width:100%;box-sizing:border-box;border:1.5px solid #C9D8EA;border-radius:10px;padding:9px 11px;font:inherit}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:12px}button{border:0;border-radius:10px;padding:9px 16px;font:700 14px inherit;cursor:pointer;background:#123A66;color:#fff}
+button.l{background:#EAF1FA;color:#123A66}.r{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.m{font-size:13px;padding:8px 11px;border-radius:10px;margin-top:10px;display:none}.ok{background:#ECFDF5;color:#065F46;display:block}.ko{background:#FFF1F2;color:#9F1239;display:block}.in{background:#F3F0FF;color:#3C3489;display:block}
+.n{font-size:12.5px;color:#5B6B82}.pill{display:inline-block;border-radius:8px;padding:2px 8px;font-size:12px;font-weight:700}
+pre{white-space:pre-wrap;font:12.5px Consolas,monospace;background:#F8FAFD;border-radius:10px;padding:10px;margin:8px 0 0;max-height:220px;overflow:auto}
+</style></head><body><div class="w">
+<h1>Synchronisation MMTE et GUCE</h1>
+<p class="s">Ces identifiants restent sur cet ordinateur (stockage local de l'extension). Ils ne sont envoyés qu'à MMTE et au GUCE pour ouvrir une session. Lecture seule : rien n'est jamais modifié dans MMTE ni dans le GUCE.</p>
+<div class="c"><h2>État du poste</h2><div id="etat" class="n">…</div></div>
+<div class="c"><h2>MMTE (VPN Cisco nécessaire)</h2><div class="g"><div><label>Identifiant</label><input id="mmteUser" type="text" autocomplete="off"></div><div><label>Mot de passe</label><input id="mmtePass" type="password" autocomplete="new-password"></div></div></div>
+<div class="c"><h2>GUCE</h2><div class="g"><div><label>Identifiant</label><input id="guceUser" type="text" autocomplete="off"></div><div><label>Mot de passe</label><input id="gucePass" type="password" autocomplete="new-password"></div></div></div>
+<div class="c"><h2>Horaires</h2><div class="g"><div><label>Synchronisation complète</label><input id="h1" type="time"></div><div><label>Synchronisation rapide</label><input id="h2" type="time"></div></div>
+<label style="display:flex;gap:8px;align-items:center;font-size:14px;color:#0B1F38;margin-top:12px"><input id="enabled" type="checkbox"> Synchronisation automatique activée</label>
+<p class="n">Toutes les 5 minutes, l'extension vérifie si une synchronisation est due (rattrapage compris si l'ordinateur était éteint) et lit les châssis demandés depuis l'application. Le dimanche, la synchronisation complète contrôle aussi chaque parc avec son registre.</p></div>
+<div class="r"><button id="save">Enregistrer</button><button id="test" class="l">Tester les connexions</button><button id="now" class="l">Synchroniser maintenant</button></div>
+<div id="msg" class="m"></div>
+<div class="c" style="margin-top:14px"><h2>Dernière synchronisation</h2><div id="last" class="n">Aucune.</div></div>
+</div><script src="options.js"></script></body></html>
