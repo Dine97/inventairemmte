@@ -7,6 +7,35 @@ const STK_CVQ = { run: false, msg: "", done: 0, total: 0, err: "", res: null, su
 const stkCvqNotify = () => STK_CVQ.subs.forEach((f) => f());
 const stkPtuAg = (name) => (/RORO|RTB/i.test(name) ? "RORO" : /MANUTENTION|SOBEMAP/i.test(name) ? "SOBEMAP" : name);
 const stkDmyIso = (s) => { const m = String(s || "").match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+// 6.30.3 : lecture immédiate d'un seul manifeste (listes VAQ, demandes, enlèvements, écart), depuis sa fiche
+const stkMm = async (fn, args, t) => {
+  const d = await stkBcrCall("mmte", { fn, args }, t || 170000);
+  if (d && d.etat === "non_connecte") throw new Error("Vous n'êtes pas connecté à MMTE dans ce navigateur : ouvrez MMTE, connectez-vous, puis relancez.");
+  if (!d || d.etat !== "ok") throw new Error((d && d.message) || "MMTE n'a pas répondu.");
+  return d;
+};
+async function stkPtuCvqOne(id, onMsg) {
+  if (stkVerLt(stkBcrVersion() || "0", "1.9.2")) throw new Error("L'extension « Recherche MMTE et GUCE » 1.9.2 est nécessaire pour lire ce manifeste dans MMTE.");
+  const st = ((await stkCall("ptu_cvq_state", {})) || []).find((x) => x.id === id);
+  if (!st || !st.mmte_id) throw new Error("Ce manifeste n'a pas d'identifiant MMTE (CVQ) : relisez le CVQ.");
+  const t = st.mmte_totaux || {};
+  const say = (x) => onMsg && onMsg(x);
+  say(`Lecture des ${t.vq || 0} véhicules vus à quai dans MMTE…`);
+  const cvq = t.vq > 0 ? (await stkMm("mmteCvqListe", [st.mmte_id, "cvq"], 900000)).rows.map((r) => ({ chassis: r.CHASSIS, besc: r.BESC || "", description: r.DESCRIPTION || "", poids: r.POIDS || "", date: stkDmyIso(r["Date opération CVQ"]) })) : [];
+  say("Lecture des demandes soumises…");
+  const dem = t.demandes > 0 ? (await stkMm("mmteCvqListe", [st.mmte_id, "demandes"], 900000)).rows.map((r) => r.CHASSIS) : [];
+  const enl = t.enleves > 0 ? (await stkMm("mmteCvqListe", [st.mmte_id, "removed"], 900000)).rows.map((r) => r.CHASSIS) : [];
+  let ecarts = t.ecart > 0 ? null : [];
+  if (t.ecart > 0) { say(`Recherche des ${t.ecart} véhicules en écart dans la page Châssis de MMTE…`); const e = await stkMm("mmteManifesteChassis", [st.numero], 900000); ecarts = e.rows.filter((r) => r.cvq === "Non").map((r) => ({ chassis: r.chassis, bl: r.bl, besc: r.besc, enreg: r.enreg, depot: r.depot })); }
+  const { partiel, ...tot } = t;
+  const parts = []; for (let i = 0; i < cvq.length; i += 400) parts.push(cvq.slice(i, i + 400)); if (!parts.length) parts.push([]);
+  for (let i = 0; i < parts.length; i++) {
+    const last = i === parts.length - 1;
+    say(`Enregistrement (${Math.min((i + 1) * 400, cvq.length)} / ${cvq.length})…`);
+    const res = await stkCall("ptu_cvq_save", { items: [{ ptu_id: st.ptu_id, numero: st.numero, navire: st.navire, date: st.date_arrivee, mmte_id: st.mmte_id, initial: !!partiel, totaux: last ? tot : null, cvq: parts[i], demandes: last ? dem : [], enleves: last ? enl : [], ...(last && ecarts ? { ecarts } : {}) }] });
+    const r0 = (res || [])[0] || {}; if (r0.erreur) throw new Error(r0.erreur);
+  }
+}
 async function stkPtuCvqSync({ ptus, jours, onStep }) {
   if (STK_CVQ.run) return;
   Object.assign(STK_CVQ, { run: true, msg: "Lecture de l'état des PTU…", done: 0, total: 0, err: "", res: { entrees: 0, demandes: 0, enleves: 0, manifestes: 0 } }); stkCvqNotify();
