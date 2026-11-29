@@ -155,45 +155,8 @@ function StkDashboard({ lastImports }) {
     <StkAgrAlert />
     <StkTodo />
     <StkMondayReminder />
-    <StkCard className="p-4 md:p-5">
-      <div className="flex flex-wrap gap-2 items-center mb-4">
-        <div className="font-bold text-[#0B1F38] text-lg flex-1 min-w-[160px]">Parcs</div>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer un parc" className={`${stkInput} max-w-[200px]`} />
-        <select value={sort} onChange={(e) => setSort(e.target.value)} className={`${stkInput} max-w-[190px]`}>
-          <option value="stock">Tri : stock</option><option value="name">Tri : nom</option><option value="depot">Tri : véhicules en dépôt</option><option value="import">Tri : dernier import</option>
-        </select>
-        <label className="text-sm font-semibold text-slate-600 flex items-center gap-2"><input type="checkbox" checked={onlyStock} onChange={(e) => setOnlyStock(e.target.checked)} /> Avec stock</label>
-      </div>
-      <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
-        {list.map((d) => {
-          const lateD = d.last_import ? stkDiff(d.last_import, today) : null;
-          const n = +d.presents || 0;
-          const pc = (x) => n ? Math.max(0, Math.round(x / n * 100)) : 0;
-          return <button key={d.parc_id} onClick={() => openParc(d.parc_id)} className="text-left rounded-xl border-2 border-slate-100 hover:border-[#1B4F8C]/40 bg-[#FAFCFF] p-4 transition">
-            <div className="flex items-start gap-2">
-              <div className="flex-1 min-w-0"><div className="font-bold text-[#0B1F38] truncate">{d.parc}</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">{d.last_import ? `Dernier import : ${stkFmt(d.last_import)}` : "Aucun import"}</div></div>
-              <div className="font-plex-mono text-2xl font-bold text-[#123A66]">{n.toLocaleString("fr-FR")}</div>
-            </div>
-            {n > 0 && <div className="flex h-2 rounded-full overflow-hidden mt-3 bg-slate-100">
-              <div style={{ width: pc(d.disponibles) + "%" }} className="bg-emerald-500" /><div style={{ width: pc(d.bientot) + "%" }} className="bg-amber-400" /><div style={{ width: pc(d.depot) + "%" }} className="bg-rose-500" />
-            </div>}
-            <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[11.5px] font-semibold">
-              <span className="text-emerald-700">{d.disponibles} en délai</span><span className="text-amber-700">{d.bientot} bientôt</span><span className="text-rose-700">{d.depot} en dépôt</span>
-              {d.last_import_id && <span className="text-slate-500">+{d.last_entrees || 0} / −{(d.last_sorties || 0) + (d.last_transferts || 0)}</span>}
-            </div>
-            <div className="flex flex-wrap gap-1.5 mt-2">
-              {lateD != null && lateD > 7 && <StkBadge tone="bg-amber-50 text-amber-900 border-amber-300">Pas d'import depuis {lateD} j</StkBadge>}
-              {+d.non_justifiees > 0 && <StkBadge>{d.non_justifiees} sortie(s) non justifiée(s)</StkBadge>}
-              {(() => { const m = stkMeta(DC, d.parc_id); const st = stkAgrStatus(m.agrement, today, XA.agr); return st.code === "expire" || st.code === "bientot" ? <StkBadge tone={STK_AGR[st.code].tone}>Caution : {st.text.toLowerCase()}</StkBadge> : null; })()}
-              {stkMeta(DC, d.parc_id).type === "divers" && <StkDiversBadge />}
-              {stkMeta(DC, d.parc_id).zone && <StkBadge tone="bg-[#EAF1FA] text-[#123A66] border-[#C9DBEF]">{stkMeta(DC, d.parc_id).zone}</StkBadge>}
-            </div>
-          </button>;
-        })}
-      </div>
-      {!list.length && <div className="text-sm text-slate-400 py-6 text-center">Aucun parc.</div>}
-    </StkCard>
+    <StkDashParcsSummary />
+    <StkMmteKpisCard />
     <StkPtuCard />
     <StkEvolution title="Évolution du stock total (tous parcs)" />
     {lastImports && lastImports.length > 0 && <StkCard className="p-4 md:p-5">

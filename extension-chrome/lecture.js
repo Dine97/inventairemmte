@@ -370,6 +370,54 @@ async function mmteCvqListe(id, type) {
   return { etat: "ok", type: t, total, rows };
 }
 
+// ---- 1.7 : tableau de bord MMTE (chiffres) et liste des manifestes — lecture seule, page lue telle quelle ----
+async function mmteDashboard() {
+  const r = await get(MMTE + "/roulant/dashboard");
+  if (!r) return KO("MMTE inaccessible (réseau ou VPN).");
+  if (/\/login/.test(new URL(r.url).pathname)) return { ...NC };
+  const doc = parse(await r.text());
+  if (doc.querySelector("input[type=password]")) return { ...NC };
+  const main = doc.querySelector("main") || doc.body;
+  const kpis = [], seen = new Set();
+  [...main.querySelectorAll("*")].filter((e) => !e.children.length && /^\d[\d\s  .]*$/.test(clean(e.textContent))).forEach((e) => {
+    const v = Number(clean(e.textContent).replace(/[^\d]/g, ""));
+    let box = e.parentElement, label = "";
+    for (let i = 0; i < 4 && box && !label; i++, box = box.parentElement) {
+      const t = clean(box.textContent).replace(clean(e.textContent), "").trim();
+      if (t && t.length <= 80 && /[a-zA-Zéè]/.test(t)) label = t;
+    }
+    if (label && !seen.has(label)) { seen.add(label); kpis.push({ label, valeur: v }); }
+  });
+  const liens = [...doc.querySelectorAll("a[href]")].map((a) => ({ texte: clean(a.textContent), href: new URL(a.getAttribute("href"), r.url).href })).filter((l) => l.href.startsWith(MMTE + "/roulant/"));
+  return { etat: "ok", kpis: kpis.slice(0, 30), liens: liens.slice(0, 60) };
+}
+// Liste des manifestes de MMTE (n°, navire, date…), au plus `pages` pages ; page trouvée par le menu (lien « manifeste »)
+async function mmteManifestes(pages) {
+  const d = await mmteDashboard();
+  if (d.etat !== "ok") return d;
+  const cands = [...new Set([...d.liens.filter((l) => /manifest/i.test(l.href + " " + l.texte) && !/vuaquai|cvq/i.test(l.href)).map((l) => l.href), MMTE + "/roulant/manifests", MMTE + "/roulant/manifestes"])];
+  for (const url of cands) {
+    const r = await get(url);
+    if (!r || !r.ok) continue;
+    const doc = parse(await r.text());
+    const csrf = (doc.querySelector("meta[name=csrf-token]") || {}).content;
+    const comp = [...doc.querySelectorAll("[wire\\:initial-data]")].map((e) => { try { return JSON.parse(e.getAttribute("wire:initial-data")); } catch (x) { return null; } })
+      .find((x) => x && x.fingerprint && /manifest/i.test(x.fingerprint.name));
+    if (!csrf || !comp) continue;
+    const ctx = { csrf, comp, doc };
+    const norm = (row) => {
+      const k = (re) => { const key = Object.keys(row).find((x) => re.test(x.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase())); return key ? row[key] : ""; };
+      return { numero: k(/MANIFESTE|^N°$|NUMERO/), navire: k(/NAVIRE|VESSEL/), date: k(/DATE/), consignataire: k(/CONSIGNATAIRE/), raw: row };
+    };
+    const out = lwRows(doc).map(norm).filter((m) => /^M?\d{6,}/.test(m.numero));
+    const total = docTotal(doc) || out.length;
+    const last = Math.min(Math.max(1, Math.ceil(total / Math.max(1, out.length || 10))), Number(pages) || 150);
+    for (let p = 2; p <= last; p++) { const dd = await lwCall(ctx, "gotoPage", [p, "page"]); if (!dd) break; out.push(...lwRows(dd).map(norm).filter((m) => /^M?\d{6,}/.test(m.numero))); }
+    return { etat: "ok", url, composant: comp.fingerprint.name, total, manifestes: out };
+  }
+  return KO("Page des manifestes MMTE non trouvée.");
+}
+
 // ---- 1.6 : connexion automatique (poste synchroniseur) avec l'identifiant saisi par l'utilisateur dans les réglages ----
 // Formulaire de connexion lu tel quel : champ mot de passe, premier champ texte / e-mail pour l'identifiant, champs cachés conservés.
 async function siteLogin(site, user, pass) {
@@ -403,5 +451,5 @@ async function siteLogin(site, user, pass) {
 // Vérification de connexion (assistant d'installation) : la page de recherche s'ouvre-t-elle avec la session ?
 async function mmteStatus() { const c = await mmteContext(true); return c.etat ? c : { etat: "connecte" }; }
 async function guceStatus() { const c = await guceContext(true); return c.etat ? c : { etat: "connecte" }; }
-self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages, mmteCvqManifestes, mmteCvqListe, siteLogin };
+self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages, mmteCvqManifestes, mmteCvqListe, siteLogin, mmteDashboard, mmteManifestes };
 })();

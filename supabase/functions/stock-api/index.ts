@@ -245,7 +245,7 @@ async function specsEnrich(maxVins: number) {
 }
 
 // ---- 6.26 : synchronisation MMTE / GUCE ----
-const SYNC_ACTIONS = new Set(["sync_run_start", "sync_run_end", "sync_next", "sync_report", "ptu_cvq_save", "ptu_cvq_state", "mmte_registres", "mmte_registres_save", "mmte_totaux_save", "mmte_sync"]);
+const SYNC_ACTIONS = new Set(["mmte_kpis_save", "mmte_manifestes_save", "sync_run_start", "sync_run_end", "sync_next", "sync_report", "ptu_cvq_save", "ptu_cvq_state", "mmte_registres", "mmte_registres_save", "mmte_totaux_save", "mmte_sync"]);
 async function sha256hex(t: string) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""); }
 async function identifySync(key: string): Promise<Who & { syncId: number }> {
   if (key.length < 40) throw new ApiError("CLE_POSTE_INVALIDE", 401);
@@ -391,6 +391,31 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
       }
     }
     return { ok: true, mmte, guce, completes };
+  },
+  // 6.27 : chiffres du tableau de bord MMTE et liste des manifestes MMTE (poste synchroniseur)
+  async mmte_kpis_save(p, who: any) {
+    if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    const now = new Date().toISOString();
+    const rows = (Array.isArray(p.items) ? p.items : []).slice(0, 30).map((k: any) => ({ key: cutS(k.label, 80).toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""), label: cutS(k.label, 80), valeur: Number(k.valeur) || 0, at: now })).filter((k: any) => k.key);
+    if (rows.length) must(await sb.from("mmte_kpis").upsert(rows, { onConflict: "key" }));
+    return { ok: true, n: rows.length };
+  },
+  async mmte_manifestes_save(p, who: any) {
+    if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    const now = new Date().toISOString();
+    const seen = new Set<string>();
+    const rows = (Array.isArray(p.items) ? p.items : []).slice(0, 1000).map((m: any) => {
+      const d = frDate(m.date) || (isoDate(String(m.date || "").slice(0, 10)) ? String(m.date).slice(0, 10) : null);
+      return { numero: cutS(m.numero, 40).toUpperCase(), navire: cutS(m.navire, 100) || null, date_enreg: d, consignataire: cutS(m.consignataire, 120) || null, vu_at: now };
+    }).filter((m: any) => /^M?\d{6,}/.test(m.numero) && !seen.has(m.numero) && seen.add(m.numero));
+    if (rows.length) must(await sb.from("mmte_manifestes").upsert(rows, { onConflict: "numero" }));
+    return { ok: true, n: rows.length };
+  },
+  async mmte_kpis() {
+    const kpis = must(await sb.from("mmte_kpis").select("key,label,valeur,at").order("label"));
+    const { count } = await sb.from("mmte_manifestes").select("numero", { count: "exact", head: true });
+    const last = must(await sb.from("mmte_manifestes").select("vu_at").order("vu_at", { ascending: false }).limit(1)) as any[];
+    return { kpis, manifestes: count || 0, manifestes_at: last[0] ? last[0].vu_at : null };
   },
   async sync_enqueue(p, who) {
     const ch = (Array.isArray(p.chassis) ? p.chassis : [p.chassis]).slice(0, 500).map((c: unknown) => cutS(c, 40));

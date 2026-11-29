@@ -117,6 +117,7 @@ function StkManifests() {
   };
   const nonLu = isM && rows ? rows.find((r) => r.manifeste.startsWith("(")) : null;
   const totAll = rows ? rows.reduce((a, r) => a + +r.presents, 0) : 0;
+  const listeMmte = isM && rows ? rows.some((r) => r.connu_mmte) : false;
   const Q = q.trim().toUpperCase();
   const list = (rows || []).filter((r) => !Q || r.manifeste.includes(Q) || (r.navires || []).some((n) => String(n).includes(Q)));
   const tot = list.reduce((a, r) => ({ v: a.v + +r.presents, d: a.d + +r.depot }), { v: 0, d: 0 });
@@ -136,7 +137,7 @@ function StkManifests() {
       <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-200"><th className="py-2 px-3">Manifeste</th><th className="px-2">Navire</th><th className="px-2 text-right">En parc</th>{isM && <th className="px-2 text-right">Vus à quai (MMTE)</th>}{isM && <th className="px-2 text-right">Au PTU</th>}{isM && <th className="px-2 text-right">Manifeste ≠ parc</th>}<th className="px-2">Parcs</th><th className="px-2">Arrivée</th><th className="px-2">Premier dépôt</th><th className="px-2 text-right">En dépôt</th><th className="px-2 text-right">&lt; {cfg.seuil} j</th></tr></thead>
       <tbody>{list.slice(0, 1000).map((r) => <tr key={r.manifeste} className="border-b border-slate-100 hover:bg-[#F4F8FC] cursor-pointer" onClick={() => openM(r.manifeste)}>
         <td className="py-2 px-3 font-plex-mono font-bold text-[#1B4F8C]">{r.manifeste}<div className="text-[11px] font-sans font-normal text-slate-500">{r.nb_bl} BL</div></td>
-        <td className="px-2 text-xs">{(r.navires || []).join(", ") || "—"}</td>
+        <td className="px-2 text-xs">{(r.navires || []).join(", ") || "—"}{isM && listeMmte && r.connu_mmte === false && !r.manifeste.startsWith("(") ? <div className="text-[10.5px] text-amber-700 font-semibold">inconnu de la liste MMTE</div> : null}</td>
         <td className="px-2 text-right font-plex-mono font-bold">{r.presents}</td>
         {isM && <td className="px-2 text-right font-plex-mono text-[#3C3489]">{r.vus_a_quai != null ? r.vus_a_quai : "—"}</td>}
         {isM && <td className="px-2 text-right font-plex-mono">{+r.au_ptu || "—"}</td>}

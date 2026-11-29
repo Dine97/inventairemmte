@@ -16,4 +16,4 @@ même si personne n'a ouvert l'application, et que les fiches soient disponibles
 
 Le PC doit rester branché. S'il est éteint à l'heure prévue, la synchronisation se fait dès qu'il revient (rattrapage).
 Journal du VPN : %LOCALAPPDATA%\BeninControlSynchro\vpn.log
-Pour tout retirer : supprimez les deux tâches dans le Planificateur de tâches et le dossier %LOCALAPPDATA%\BeninControlSynchro.
+Pour tout retirer : double-cliquez sur « 2-DESINSTALLER (double-cliquer).cmd ». Pour seulement suspendre : réglages de l'extension, décochez « Synchronisation automatique activée ».

@@ -91,6 +91,22 @@ async function syncRegistres(start, log, sum) {
   sum.registres = n;
   log(`Registres : totaux de ${n} registre(s) sur ${regs.length}`);
 }
+// 1.7 : chiffres du tableau de bord MMTE (à chaque synchronisation) et liste des manifestes MMTE (chaque semaine)
+async function syncMmteInfos(state, log, sum) {
+  const d = await off("mmteDashboard", [], 60000);
+  if (d.etat === "ok" && d.kpis.length) { await syncApi("mmte_kpis_save", { items: d.kpis }); log(`Tableau de bord MMTE : ${d.kpis.map((k) => `${k.label} ${k.valeur}`).join(" · ")}`); sum.kpis = d.kpis.length; }
+  else log("Tableau de bord MMTE : " + (d.message || d.etat || "aucun chiffre lu"));
+  const days = state.days || {};
+  if (days.manifestes && Date.now() - Date.parse(days.manifestes) < 6 * 864e5) return;
+  syncRunning.step = "Liste des manifestes MMTE";
+  const m = await off("mmteManifestes", [150], 900000);
+  if (m.etat !== "ok") { log("Manifestes MMTE : " + (m.message || m.etat)); return; }
+  for (let i = 0; i < m.manifestes.length; i += 500) await syncApi("mmte_manifestes_save", { items: m.manifestes.slice(i, i + 500).map((x) => ({ numero: x.numero, navire: x.navire, date: x.date, consignataire: x.consignataire })) });
+  sum.manifestes = m.manifestes.length;
+  log(`Manifestes MMTE : ${m.manifestes.length} lus sur ${m.total}`);
+  await syncSaveState({ days: { ...days, manifestes: new Date().toISOString() } });
+}
+
 // File d'attente : châssis recherchés, imports, CVQ, puis rattrapage (fiches MMTE manquantes)
 async function syncQueue(ses, log, sum, opt) {
   const t0 = Date.now();
@@ -157,6 +173,7 @@ async function syncRun(kind) {
     if (m.ok && kind !== "continu") {
       try { await syncCvq(start, log, sum); } catch (e) { status = "partielle"; log("CVQ interrompu : " + (e.message || e)); }
       try { await syncRegistres(start, log, sum); } catch (e) { status = "partielle"; log("Registres interrompus : " + (e.message || e)); }
+      try { await syncMmteInfos((await syncCfg()).state, log, sum); } catch (e) { log("Tableau de bord / manifestes MMTE : " + (e.message || e)); }
     }
     await syncQueue(ses, log, sum, { cfg, backfill: kind === "complete" ? cfg.backfill : kind === "manuel" ? 200 : 0, budget: kind === "complete" ? 3 * 3600e3 : kind === "continu" ? 4 * 60e3 : 45 * 60e3 });
     if (m.ok && (kind === "dimanche" || (kind === "complete" && new Date().getDay() === 0))) {
@@ -170,6 +187,7 @@ async function syncRun(kind) {
   const { state } = await syncCfg();
   const days = { ...(state.days || {}) };
   if (kind === "complete" || kind === "rapide") days[kind] = isoDay(new Date());
+  // (state relu ici : days.manifestes a pu être mis à jour pendant la synchronisation)
   await syncSaveState({ last, days, [kind === "continu" ? "lastContinu" : "lastRun"]: last });
   return { ok: status !== "erreur", status, summary: sum, log: lines };
 }
