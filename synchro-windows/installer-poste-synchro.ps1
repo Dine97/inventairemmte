@@ -11,12 +11,15 @@ $cands = @("${env:ProgramFiles(x86)}\Cisco\Cisco Secure Client\vpncli.exe", "${e
 $cli = $cands | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $cli) { Write-Host "Client Cisco introuvable aux emplacements habituels."; $cli = Read-Host "Chemin complet de vpncli.exe" }
 Write-Host "   $cli"
-$def = ""
+# valeurs proposées : celles mémorisées par le client Cisco, sinon celles de Bénin Control
+$def = "vpn.benincontrol.com"; $defG = "COLLABORATEUR_BC_PROFIL"; $defU = ""
 $prefs = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Cisco") -Recurse -Filter "preferences.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($prefs) { try { $def = ([xml](Get-Content $prefs.FullName -Raw)).AnyConnectPreferences.DefaultHostName } catch { } }
+if ($prefs) { try { $x = ([xml](Get-Content $prefs.FullName -Raw)).AnyConnectPreferences
+  if ($x.DefaultHostName) { $def = $x.DefaultHostName }; if ($x.DefaultGroup) { $defG = $x.DefaultGroup }; if ($x.DefaultUser) { $defU = $x.DefaultUser } } catch { } }
+Write-Host "   (Entrée = garder la valeur proposée entre crochets)"
 $h = Read-Host "   Adresse du VPN [$def]"; if (-not $h) { $h = $def }
-$g = Read-Host "   Groupe / profil (laisser vide s'il n'y en a pas)"
-$u = Read-Host "   Identifiant VPN"
+$g = Read-Host "   Groupe [$defG]"; if (-not $g) { $g = $defG }
+$u = Read-Host "   Identifiant VPN [$defU]"; if (-not $u) { $u = $defU }
 $p = Read-Host "   Mot de passe VPN" -AsSecureString
 @{ cli = $cli; host = $h; groupe = $g; user = $u; pass = (ConvertFrom-SecureString $p) } | ConvertTo-Json | Set-Content (Join-Path $dir "vpn.json") -Encoding UTF8
 
