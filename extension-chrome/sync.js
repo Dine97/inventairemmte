@@ -41,13 +41,16 @@ const isoDay = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toIS
 // CVQ des PTU (même logique que l'écran PTU de l'application)
 async function syncCvq(start, log, sum) {
   const state = (await syncApi("ptu_cvq_state")) || [];
-  const cut = isoDay(new Date(Date.now() - 90 * 864e5));
   sum.cvq = { manifestes: 0, entrees: 0, demandes: 0, enleves: 0 };
   for (const p of start.ptus || []) {
     const ag = /RORO|RTB/i.test(p.name) ? "RORO" : /MANUTENTION|SOBEMAP/i.test(p.name) ? "SOBEMAP" : p.name;
-    const r = await off("mmteCvqManifestes", [ag, 14]);
+    syncRunning.step = `CVQ ${p.name} · liste des manifestes`;
+    const r = await off("mmteCvqManifestes", [ag, 400], 900000);
     if (r.etat !== "ok") { log(`CVQ ${p.name} : ${r.message || r.etat}`); continue; }
-    const todo = (r.manifestes || []).filter((m) => m.date >= cut && m.mmte_id && (m.vq > 0 || m.nb > 0)).map((m) => {
+    // 1.9.1 : les 10 derniers manifestes du PTU (avec ou sans vus à quai), du plus récent au plus ancien
+    const derniers = (r.manifestes || []).filter((m) => m.mmte_id).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.numero).localeCompare(String(a.numero))).slice(0, 10);
+    log(`CVQ ${p.name} : ${r.lus || (r.manifestes || []).length} manifeste(s) lus sur ${r.total}, 10 derniers : ${derniers.map((m) => m.numero).join(", ")}`);
+    const todo = derniers.map((m) => {
       const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero); const t = (prev && prev.mmte_totaux) || {};
       return { m, prev, needCvq: m.vq > 0 && (!prev || t.vq !== m.vq), needTot: !prev || t.nb !== m.nb || t.vq !== m.vq || t.ecart !== m.ecart, needDem: m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl: m.enleves > 0 && (!prev || t.enleves !== m.enleves),
         needEcart: m.ecart > 0 && (!prev || !Array.isArray(prev.ecarts) || t.ecart !== m.ecart || t.nb !== m.nb) };

@@ -1,4 +1,4 @@
-Bénin Control — Recherche MMTE et GUCE (extension Chrome) — version 1.9.0
+Bénin Control — Recherche MMTE et GUCE (extension Chrome) — version 1.9.1
 =========================================================================
 
 À quoi elle sert
@@ -42,7 +42,7 @@ Mise à jour
 -----------
 Remplacez le contenu du dossier par la nouvelle version (mêmes fichiers, au même endroit), puis dans
 chrome://extensions cliquez sur la flèche « Actualiser » de l'extension, et actualisez la page de
-l'application. Le badge doit afficher la nouvelle version (v1.9.0).
+l'application. Le badge doit afficher la nouvelle version (v1.9.1).
 
 Si MMTE ou le GUCE changent leurs écrans, la lecture peut cesser de fonctionner
 (« Page indisponible » ou « Erreur ») : il faudra alors une nouvelle version de l'extension.
@@ -55,3 +55,7 @@ Nouveautés 1.9.0 — copie de MMTE
 - À la synchronisation de 5 h, les registres reliés à un parc sont recopiés en entier (onglet Entrées) quand leur total
   a changé ou tous les 7 jours. Les contrôles du dimanche utilisent cette copie.
 - Toujours en lecture seule : rien n'est écrit dans MMTE ni dans le GUCE.
+
+Nouveautés 1.9.1
+- PTU : les 10 derniers manifestes de chaque PTU (avec ou sans vus à quai), du plus récent au plus ancien. La liste du CVQ
+  de MMTE n'étant pas triée par date, elle est lue en entier puis triée.

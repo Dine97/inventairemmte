@@ -351,6 +351,10 @@ async function mmteCvqManifestes(agrement, pages) {
   const ag = (opts.find((o) => o.value.toUpperCase() === want) || opts.find((o) => o.value.toUpperCase().includes(want) || o.label.toUpperCase().includes(want)) || {}).value;
   if (!ag) return { etat: "ok", agrements: opts, manifestes: [], total: 0 };
   if (!(await lwSet(ctx, "companySelected", ag))) return KO("MMTE n'a pas répondu (choix de l'agrément).");
+  // 1.9.1 : la liste n'est pas triée par date ; si le composant le permet, 100 lignes par page et tri par date (sinon tout est lu puis trié ici)
+  const keys = Object.keys((ctx.comp.serverMemo && ctx.comp.serverMemo.data) || {});
+  const kPer = keys.find((k) => /^per_?page$/i.test(k));
+  if (kPer) { const saved = JSON.stringify(ctx.comp.serverMemo); if (!(await lwSet(ctx, kPer, 100))) ctx.comp.serverMemo = JSON.parse(saved); }
   const out = [];
   const grab = (doc) => [...doc.querySelectorAll("table tbody tr")].forEach((tr) => {
     const c = [...tr.cells].map((x) => clean(x.textContent));
@@ -361,9 +365,12 @@ async function mmteCvqManifestes(agrement, pages) {
   });
   grab(ctx.doc);
   const total = docTotal(ctx.doc) || out.length;
-  const last = Math.min(Math.max(1, Math.ceil(total / 10)), Number(pages) || 12);
+  const per = Math.max(10, out.length);
+  const last = Math.min(Math.max(1, Math.ceil(total / per)), Number(pages) || 12);
   for (let p = 2; p <= last; p++) { const d = await lwCall(ctx, "gotoPage", [p, "page"]); if (!d) return { etat: "page_indisponible", message: "MMTE n'a pas répondu (page " + p + ").", agrement: ag, manifestes: out, total }; grab(d); }
-  return { etat: "ok", agrement: ag, agrements: opts, total, manifestes: out };
+  // du plus récent au plus ancien (date d'enregistrement, puis numéro)
+  out.sort((x, y) => String(y.date).localeCompare(String(x.date)) || String(y.numero).localeCompare(String(x.numero)));
+  return { etat: "ok", agrement: ag, agrements: opts, total, lus: out.length, manifestes: out };
 }
 // Toutes les lignes d'une liste d'un manifeste : type = cvq (vus à quai), besc, demandes, removed (enlèvements directs)
 async function mmteCvqListe(id, type) {

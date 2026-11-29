@@ -1,3 +1,4 @@
+const STK_PTU_DERNIERS = 10;
 // ---------------- PTU alimentés par le CVQ de MMTE (6.25) ----------------
 // L'extension (1.5) lit le CVQ (lecture seule) : manifestes de l'agrément du PTU, puis pour chaque manifeste nouveau ou modifié
 // la liste des véhicules vus à quai, des demandes soumises et des enlèvements directs. Le serveur (stock_ptu_cvq) fait entrer
@@ -17,12 +18,12 @@ async function stkPtuCvqSync({ ptus, jours, onStep }) {
   };
   try {
     const state = (await stkCall("ptu_cvq_state", {})) || [];
-    const cut = stkAddDays(stkToday(), -(jours || 90));
     const todo = [];
     for (const p of ptus) {
       STK_CVQ.msg = `Lecture des manifestes du CVQ (${p.name})…`; stkCvqNotify();
-      const r = await mm("mmteCvqManifestes", [stkPtuAg(p.name), 14]);
-      (r.manifestes || []).filter((m) => m.date >= cut && m.mmte_id && (m.vq > 0 || m.nb > 0)).forEach((m) => {
+      const r = await mm("mmteCvqManifestes", [stkPtuAg(p.name), 400], 900000);
+      // 6.30.1 : les 10 derniers manifestes du PTU, avec ou sans vus à quai (la liste de MMTE n'est pas triée : lue en entier puis triée)
+      (r.manifestes || []).filter((m) => m.mmte_id).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.numero).localeCompare(String(a.numero))).slice(0, STK_PTU_DERNIERS).forEach((m) => {
         const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero);
         const t = (prev && prev.mmte_totaux) || {};
         const needTot = !prev || t.nb !== m.nb || t.vq !== m.vq || t.ecart !== m.ecart;
@@ -83,15 +84,15 @@ function StkPtuCvq({ ptus, onDone }) {
   return <div className="rounded-2xl border border-[#C9C3F0] bg-[#FBFAFF] px-4 py-3 space-y-2" data-testid="ptu-cvq">
     <div className="flex flex-wrap items-center gap-2">
       <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#3C3489]"><span className="bg-[#3C3489] text-white rounded px-1.5 text-[10px]">MMTE</span>
-        {S.run ? "Lecture du CVQ en cours" : last ? `CVQ lu le ${new Date(last).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })} · ${state.length} manifeste${state.length > 1 ? "s" : ""} suivi${state.length > 1 ? "s" : ""}` : "Le CVQ n'a pas encore été lu"}</span>
+        {S.run ? "Lecture du CVQ en cours" : last ? `CVQ lu le ${new Date(last).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })} · ${STK_PTU_DERNIERS} derniers manifestes par PTU` : "Le CVQ n'a pas encore été lu"}</span>
       <span className="flex-1" />
-      {!S.run && stkCan(C, "manifestes") && (ok ? <StkBtn small kind={last ? undefined : "primary"} onClick={go} data-testid="ptu-cvq-lire"><RefreshCw size={14} /> {last ? "Relire le CVQ" : "Charger le CVQ des 90 derniers jours"}</StkBtn>
+      {!S.run && stkCan(C, "manifestes") && (ok ? <StkBtn small kind={last ? undefined : "primary"} onClick={go} data-testid="ptu-cvq-lire"><RefreshCw size={14} /> {last ? "Relire le CVQ" : "Charger le CVQ (10 derniers manifestes par PTU)"}</StkBtn>
         : <span className="text-xs text-slate-600">{ver ? "Extension à mettre à jour (1.5) pour lire le CVQ." : "L'extension « Recherche MMTE et GUCE » (1.5) est nécessaire pour lire le CVQ."}</span>)}
     </div>
     {S.run && <div data-testid="ptu-cvq-progress">
       <div className="text-xs font-semibold text-[#3C3489]">{S.msg}{S.total ? ` — manifeste ${Math.min(S.done + 1, S.total)} sur ${S.total}` : ""}</div>
       <div className="h-2 mt-1 rounded-full bg-slate-200 overflow-hidden"><div className="h-full rounded-full bg-[#3C3489] transition-all" style={{ width: (S.total ? pct : 8) + "%" }} /></div>
-      <div className="text-[11px] text-slate-500 mt-1">Lecture seule dans MMTE, une page à la fois. Le premier chargement prend une dizaine de minutes par PTU ; l'écran reste utilisable.</div>
+      <div className="text-[11px] text-slate-500 mt-1">Lecture seule dans MMTE, une page à la fois. La liste du CVQ de MMTE n'étant pas triée par date, elle est lue en entier (quelques minutes par PTU) ; l'écran reste utilisable.</div>
     </div>}
     {!S.run && S.res && S.at && <div className="text-xs text-slate-700" data-testid="ptu-cvq-res">Dernière lecture : {S.res.manifestes} manifeste(s) traité(s) · <b>{S.res.entrees}</b> véhicule(s) entré(s) au PTU · <b>{S.res.demandes}</b> parti(s) avec une demande · <b>{S.res.enleves}</b> enlèvement(s) direct(s).</div>}
     {S.err && <StkMsg tone="warn">Lecture du CVQ interrompue : {S.err}</StkMsg>}
