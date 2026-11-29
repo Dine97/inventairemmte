@@ -452,6 +452,7 @@ function StkVehicleModal({ target, onClose }) {
   const [justif, setJustif] = useState(null);
   const [raw, setRaw] = useState(false);
   const [unknown, setUnknown] = useState(false);
+  const [vue, setVue] = useState(target.autoMmte ? "detail" : "frise");
   const today = stkToday();
   const load = async () => {
     try { setErr(""); setD(await stkCall("vehicle", target.id ? { id: target.id } : { chassis: target.chassis })); }
@@ -493,6 +494,14 @@ function StkVehicleModal({ target, onClose }) {
         {present ? <StkBadge tone={STK_SIT_TONE[sit.code]}>{sit.label}{sit.restant != null ? (sit.restant > 0 ? ` · ${sit.restant} j restants` : ` · depuis ${-sit.restant} j`) : ""}</StkBadge> : <StkBadge tone={STK_SIT_TONE.sorti}>Sorti du parc</StkBadge>}
         {d.parc && <StkBadge tone="bg-[#EAF1FA] text-[#123A66] border-[#C9DBEF]">Parc actuel : {d.parc.name}</StkBadge>}
       </div>
+      <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 w-fit" data-testid="fiche-vue">
+        {[["frise", "Parcours"], ["detail", "Fiche détaillée"]].map(([k, l]) => <button key={k} type="button" onClick={() => setVue(k)} className={`text-sm px-3 py-1 rounded-lg ${vue === k ? "bg-white shadow-sm font-bold text-[#0B1F38]" : "text-slate-500"}`}>{l}</button>)}
+      </div>
+      {vue === "frise" && <>
+        <div className="text-sm text-slate-600">{[v.manifeste && `Manifeste ${v.manifeste}`, v.bl && `BL ${v.bl}`, v.navire].filter(Boolean).join(" · ")}</div>
+        <StkFrise d={d} />
+      </>}
+      {vue === "detail" && <>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Info l="Châssis" v={v.chassis} mono />
         <Info l="Marque" v={v.marque} /><Info l="Modèle" v={v.modele} /><Info l="Année" v={v.annee} />
@@ -545,6 +554,7 @@ function StkVehicleModal({ target, onClose }) {
       </div>
       {d.history && d.history.length > 0 && <div><div className="font-bold text-[#0B1F38] mb-2">Journal des actions sur ce véhicule</div>
         <div className="text-sm divide-y divide-slate-100 bg-white rounded-xl border border-slate-200">{d.history.map((h, i) => <div key={i} className="px-3 py-2 flex flex-wrap gap-x-3"><span className="text-slate-400 text-xs">{stkFmtTs(h.at)}</span><span className="font-semibold">{h.by_name}</span><span className="text-slate-600">{h.detail}</span></div>)}</div></div>}
+      </>}
     </div>}
     {edit && <StkVehicleForm vehicle={v} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); load(); }} />}
     {editStay && <StkStayForm stay={editStay} onClose={() => setEditStay(null)} onSaved={() => { setEditStay(null); load(); C.reloadDash(); }} />}

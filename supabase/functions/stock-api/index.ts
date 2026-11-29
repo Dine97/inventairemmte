@@ -625,7 +625,21 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     const imports = impIds.length ? must(await sb.from("imports").select("id,stock_date,file_name,created_by_name,created_at").in("id", impIds)) : [];
     const parc = v.current_parc_id ? must(await sb.from("parcs").select("id,name").eq("id", v.current_parc_id).maybeSingle()) : null;
     const hist = must(await sb.from("audit_log").select("at,by_name,action,detail").eq("entity", "vehicle").eq("entity_id", String(v.id)).order("at", { ascending: false }).limit(50));
-    return { vehicle: v, parc, stays, imports, history: hist };
+    // 6.32 : pour la frise chronologique — fiches MMTE / GUCE lues, copie de la page Châssis, lignes des registres MMTE (avec le parc relié)
+    const [fiche, copie, regl] = await Promise.all([
+      sb.from("sync_chassis").select("mmte,guce,mmte_at,guce_at").eq("chassis", v.chassis).maybeSingle().then(must),
+      sb.from("mmte_chassis").select("manifeste,bl,enreg,depot,cvq,besc,vu_at").eq("chassis", v.chassis).maybeSingle().then(must),
+      sb.from("mmte_registre_lignes").select("company_id,bl,enreg,depot,statut,vu_at").eq("chassis", v.chassis).limit(10).then(must),
+    ]);
+    let registres: any[] = [];
+    if ((regl as any[]).length) {
+      const cos = must(await sb.from("mmte_registres").select("company_id,company_name,parc_id").in("company_id", (regl as any[]).map((r) => r.company_id))) as any[];
+      registres = (regl as any[]).map((r) => { const c = cos.find((x) => x.company_id === r.company_id) || {}; return { ...r, company_name: c.company_name || "", parc_id: c.parc_id || null }; });
+    }
+    // parcs dont le registre MMTE est recopié en entier (pour dire « non vu dans MMTE » sans se tromper)
+    const progs = must(await sb.from("sync_progress").select("key").like("key", "reg:%")) as any[];
+    const copies = progs.length ? (must(await sb.from("mmte_registres").select("parc_id").in("company_id", progs.map((x) => x.key.slice(4))).not("parc_id", "is", null)) as any[]).map((x) => x.parc_id) : [];
+    return { vehicle: v, parc, stays, imports, history: hist, fiche, copie, registres, parcs_copies: copies };
   },
 
   async templates(p) {
