@@ -12,8 +12,9 @@ function useChassisFiche(chassis, opt) {
     if (!chassis || chassis.length < 6) return;
     let dead = false, timer = null, polls = 0, demandeAt = 0;
     const apply = (info) => {
-      const f = info && info.fiche;
-      return f && (f.mmte || f.guce) ? { mmte: f.mmte, guce: f.guce, at: f.mmte_at || f.guce_at, mmte_at: f.mmte_at, guce_at: f.guce_at } : null;
+      const f = info && info.fiche, cp = (info && info.copie) || null;
+      if (cp) stkSyncCache.set(chassis, { at: Date.now(), copie: cp });
+      return f && (f.mmte || f.guce) ? { mmte: f.mmte, guce: f.guce, at: f.mmte_at || f.guce_at, mmte_at: f.mmte_at, guce_at: f.guce_at, copie: cp } : cp ? { copie: cp, at: null } : null;
     };
     const poll = async () => {
       polls++;
@@ -39,7 +40,7 @@ function useChassisFiche(chassis, opt) {
           const ok = (e) => e === "trouve" || e === "non_trouve";
           if (d && ((d.mmte && ok(d.mmte.etat)) || (d.guce && ok(d.guce.etat)))) {
             const now = new Date().toISOString();
-            setSt({ etat: "direct", res: { mmte: d.mmte, guce: d.guce, at: now, mmte_at: now, guce_at: now } });
+            setSt({ etat: "direct", res: { mmte: d.mmte, guce: d.guce, at: now, mmte_at: now, guce_at: now, copie: r && r.copie } });
             if (stkCanEdit(C)) stkCall("sync_report", { results: [{ chassis, mmte: d.mmte, guce: d.guce, want_mmte: true, want_guce: true }] }).then(() => opt && opt.onSaved && opt.onSaved()).catch(() => {});
             return;
           }
@@ -70,6 +71,7 @@ function StkChassisLive({ chassis, row }) {
   const m = st.res && st.res.mmte, g = st.res && st.res.guce;
   const L = (m && m.liste) || {}, I = (m && m.info) || {};
   const H = (m && m.historique) || [];
+  const cp = st.res && st.res.copie;
   const last = [...H].reverse().find((h) => h.existe);
   const u = g && g.etat === "trouve" ? (g.unites || [])[0] || {} : null;
   const gl = u ? { ...(u.liste || {}) } : {};
@@ -79,7 +81,7 @@ function StkChassisLive({ chassis, row }) {
     <div className="flex flex-wrap items-center gap-2"><b className="font-plex-mono text-[#0B1F38]">{chassis}</b><span className="text-xs text-slate-500">MMTE et GUCE cherchés automatiquement</span><span className="flex-1" /><StkSyncEtat st={st} /></div>
     <div className="grid md:grid-cols-3 gap-3">
       {box("Nos stocks", "", row ? <div>{kv("Parc", row.parcName || "Sorti de nos stocks")}{kv("Véhicule", [row.marque, row.modele, row.annee].filter(Boolean).join(" "))}{kv("Navire", row.navire)}{kv("Arrivée", stkFmt(row.date_arrivee))}{kv("Manifeste", row.manifeste)}</div> : <div className="text-sm text-rose-700 font-semibold py-1">Inconnu de nos stocks</div>, "text-[#123A66]")}
-      {box("MMTE", m && st.res.mmte_at ? stkSyncWhen(st.res.mmte_at) : "", !m ? <div className="text-sm text-slate-500 py-1">{st.etat === "chargement" ? "…" : "Pas encore lu"}</div> : m.etat === "non_trouve" ? <div className="text-sm text-rose-700 font-semibold py-1">Absent de MMTE</div> : m.etat !== "trouve" ? <div className="text-sm text-amber-800 py-1">{m.message || m.etat}</div> :
+      {box("MMTE", m && st.res.mmte_at ? stkSyncWhen(st.res.mmte_at) : cp ? stkSyncWhen(cp.vu_at) : "", !m && cp ? <div data-testid="chassis-copie">{kv("Manifeste", cp.manifeste)}{kv("BL", cp.bl)}{kv("Enregistré / dépôt", [stkFmt(cp.enreg), stkFmt(cp.depot)].filter(Boolean).join(" · "))}{kv("BESC · CVQ", [cp.besc, cp.cvq == null ? "" : "CVQ " + (cp.cvq ? "Oui" : "Non")].filter(Boolean).join(" · "))}<div className="text-[11px] text-slate-500 pt-1">Copie de la page Châssis de MMTE</div></div> : !m ? <div className="text-sm text-slate-500 py-1">{st.etat === "chargement" ? "…" : "Pas encore lu"}</div> : m.etat === "non_trouve" ? <div className="text-sm text-rose-700 font-semibold py-1">Absent de MMTE</div> : m.etat !== "trouve" ? <div className="text-sm text-amber-800 py-1">{m.message || m.etat}</div> :
         <div>{kv("Manifeste", L["MANIFESTE"])}{kv("BL", L["N° NUMÉRO BL"])}{kv("Enregistré / dépôt", [L["DATE D'ENREGISTREMENT"], L["DATE DÉPÔT"]].filter(Boolean).join(" · "))}{kv("Véhicule", I["MODELE/MARQUE"])}{kv("BESC · CVQ", [L["BESC"], L["CVQ"] ? "CVQ " + L["CVQ"] : ""].filter(Boolean).join(" · "))}{kv("Dernière étape", last ? last.etape : "")}</div>)}
       {box("GUCE", g && st.res.guce_at ? stkSyncWhen(st.res.guce_at) : "", !g ? <div className="text-sm text-slate-500 py-1">{st.etat === "chargement" ? "…" : "Pas encore lu"}</div> : g.etat === "non_trouve" ? <div className="text-sm text-rose-700 font-semibold py-1">Absent du GUCE</div> : g.etat !== "trouve" ? <div className="text-sm text-amber-800 py-1">{g.message || g.etat}</div> :
         <div>{Object.entries(gl).filter(([k, v]) => v && !/^(N°|#|Action)/i.test(k)).slice(0, 7).map(([k, v]) => kv(k, v))}{u.lien && <a className="text-xs underline text-[#1B4F8C] font-bold" href={u.lien} target="_blank" rel="noopener">Ouvrir dans le GUCE</a>}</div>)}
@@ -123,11 +125,12 @@ function StkSyncScreen() {
     <StkPageHead title="Synchronisation MMTE et GUCE" sub="Lecture seule dans MMTE et le GUCE · les fiches lues sont enregistrées pour tous les ordinateurs et téléphones" />
     {err && <StkMsg tone="err">{err}</StkMsg>}
     {!d ? <StkLoading /> : <div className="space-y-4" data-testid="sync-screen">
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         {kpi("Dernière synchronisation", lastFull ? `${stkSyncWhen(lastFull.ended_at)} ${lastFull.status === "ok" ? "✔" : "⚠"}` : "jamais", lastFull && lastFull.status === "ok" ? "text-emerald-700" : "text-amber-700")}
         {kpi("Prochaine", next)}
         {kpi("Véhicules avec fiche MMTE", `${fmt(cov.mmte)} / ${fmt(cov.presents)}`, "text-[#3C3489]")}
         {kpi("Avec fiche GUCE", fmt(cov.guce), "text-[#3C3489]")}
+        {kpi("Copie de MMTE (châssis)", (() => { const c = d.copie || {}, av = c.avancement || {}; return av.complete_at ? `${fmt(c.chassis)} ✔` : `${fmt(c.chassis)}${av.total ? " / " + fmt(av.total) : ""}`; })(), "text-[#3C3489]")}
         {kpi("File d'attente", fmt(d.file.total), "text-amber-700", d.file.total ? "border-amber-300 border-2" : "")}
       </div>
       <StkCard className="p-4 space-y-2">
@@ -152,16 +155,16 @@ function StkSyncScreen() {
       <div className="grid lg:grid-cols-[1.1fr,1fr] gap-4">
         <StkCard className="p-4">
           <div className="font-bold text-[#0B1F38] mb-2">Programme</div>
-          {[[`${h1} · complète`, "CVQ des PTU · totaux des registres · fiches MMTE manquantes (2 000 par nuit jusqu'à ce que tout soit lu) · fiches MMTE et GUCE des nouveaux châssis", "complete"],
-            [`${h2} · rapide`, "CVQ · totaux des registres · nouveaux châssis (imports, recherches)", "rapide"],
-            ["En continu", "Toutes les 5 minutes : châssis recherchés (même depuis un téléphone), châssis des imports et du CVQ", "continu"],
-            [`Dimanche ${h1}`, "Contrôle complet de chaque parc avec son registre MMTE (historique des contrôles)", "dimanche"]].map(([t, x, k]) => { const r = runs.find((y) => y.kind === k || (k === "dimanche" && y.kind === "complete" && new Date(y.started_at).getDay() === 0)); return <div key={k} className="grid grid-cols-[130px,1fr,130px] gap-2 py-2 border-b border-slate-100 text-sm"><b className="text-[#0B1F38]">{t}</b><div className="text-slate-700">{x}</div><div className="text-xs text-slate-500">{r ? <><i className={`inline-block w-2.5 h-2.5 rounded-full mr-1 ${tone(r.status)}`} />{stkSyncWhen(r.started_at)}</> : "—"}</div></div>; })}
+          {[[`${h1} · complète`, "CVQ des PTU · totaux et copie complète des registres reliés à un parc · copie de la page Châssis de MMTE (reprise là où elle s'est arrêtée, puis nouveautés) · fiches MMTE et GUCE des nouveaux châssis", "complete"],
+            [`${h2} · rapide`, "CVQ · totaux des registres · nouveaux châssis (imports, recherches) · suite de la copie MMTE", "rapide"],
+            ["En continu", "Toutes les 5 minutes : châssis recherchés (même depuis un téléphone), châssis des imports et du CVQ, puis quelques pages de la copie MMTE", "continu"],
+            [`Dimanche ${h1}`, "Contrôle complet de chaque parc avec la copie de son registre MMTE (historique des contrôles)", "dimanche"]].map(([t, x, k]) => { const r = runs.find((y) => y.kind === k || (k === "dimanche" && y.kind === "complete" && new Date(y.started_at).getDay() === 0)); return <div key={k} className="grid grid-cols-[130px,1fr,130px] gap-2 py-2 border-b border-slate-100 text-sm"><b className="text-[#0B1F38]">{t}</b><div className="text-slate-700">{x}</div><div className="text-xs text-slate-500">{r ? <><i className={`inline-block w-2.5 h-2.5 rounded-full mr-1 ${tone(r.status)}`} />{stkSyncWhen(r.started_at)}</> : "—"}</div></div>; })}
           <div className="text-xs text-slate-500 mt-2">Si le poste était éteint ou hors VPN à l'heure prévue, la synchronisation se fait dès qu'il revient (rattrapage). File d'attente : {Object.entries(d.file.par).map(([k, n]) => `${n} ${reasonL[k] || k}`).join(" · ") || "vide"}.</div>
         </StkCard>
         <StkCard className="p-4">
           <div className="font-bold text-[#0B1F38] mb-2">Journal</div>
           {!runs.length ? <div className="text-sm text-slate-500">Aucune synchronisation pour l'instant.</div> : runs.map((r) => <div key={r.id} className="py-2 border-b border-slate-100 text-sm">
-            <button type="button" className="w-full text-left flex items-center gap-2" onClick={() => setOpen(open === r.id ? null : r.id)}><i className={`inline-block w-2.5 h-2.5 rounded-full ${tone(r.status)}`} /><b className="text-[#0B1F38]">{stkSyncWhen(r.started_at)}</b><span>{kindL[r.kind] || r.kind}</span><span className="text-slate-500 truncate flex-1">{r.summary && r.summary.fiches ? `${r.summary.fiches.mmte} MMTE · ${r.summary.fiches.guce} GUCE` : ""}{r.summary && r.summary.cvq ? ` · CVQ ${r.summary.cvq.entrees} entrées` : ""}</span><span className="text-xs text-slate-400">{r.status}</span></button>
+            <button type="button" className="w-full text-left flex items-center gap-2" onClick={() => setOpen(open === r.id ? null : r.id)}><i className={`inline-block w-2.5 h-2.5 rounded-full ${tone(r.status)}`} /><b className="text-[#0B1F38]">{stkSyncWhen(r.started_at)}</b><span>{kindL[r.kind] || r.kind}</span><span className="text-slate-500 truncate flex-1">{r.summary && r.summary.fiches ? `${r.summary.fiches.mmte} MMTE · ${r.summary.fiches.guce} GUCE` : ""}{r.summary && r.summary.cvq ? ` · CVQ ${r.summary.cvq.entrees} entrées` : ""}{r.summary && r.summary.copie ? ` · copie ${fmt(r.summary.copie.lignes)} lignes` : ""}</span><span className="text-xs text-slate-400">{r.status}</span></button>
             {open === r.id && <pre className="mt-1 whitespace-pre-wrap text-[12px] bg-[#F8FAFD] rounded-lg p-2 text-slate-700">{(r.log || []).join("\n") || "—"}</pre>}
           </div>)}
         </StkCard>

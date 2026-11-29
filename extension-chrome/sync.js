@@ -3,7 +3,7 @@
 // traitée en continu, connexion automatique à MMTE et au GUCE. Lecture seule : rien n'est écrit dans MMTE ni dans le GUCE.
 // Les identifiants restent dans chrome.storage.local de ce poste ; seul le résultat des lectures est envoyé à l'application.
 const SYNC_API = "https://hrxldrhfqyxyzsetlamc.supabase.co/functions/v1/stock-api";
-const SYNC_DEF = { enabled: true, h1: "05:00", h2: "14:00", backfill: 2000 };
+const SYNC_DEF = { enabled: true, h1: "05:00", h2: "14:00", backfill: 300 };
 let syncRunning = null; // { kind, step, done, total, started }
 
 async function syncCfg() {
@@ -141,6 +141,69 @@ async function syncQueue(ses, log, sum, opt) {
   }
   if (sum.fiches.mmte || sum.fiches.guce) log(`Fiches : ${sum.fiches.mmte} MMTE, ${sum.fiches.guce} GUCE, ${sum.fiches.completes} champ(s) complété(s)`);
 }
+// 1.9 : copie de la page Châssis de MMTE — d'abord la copie complète (reprise là où elle s'est arrêtée), ensuite chaque fois
+// les premières pages jusqu'à ne plus trouver de châssis nouveau. Lecture seule de MMTE.
+async function syncChassisCopie(log, sum, budget) {
+  const t0 = Date.now();
+  const prog = ((await syncApi("sync_progress_get", { key: "chassis" })) || {}).value || {};
+  sum.copie = sum.copie || { lignes: 0, nouveaux: 0, pages: 0 };
+  const send = async (rows) => { for (let i = 0; i < rows.length; i += 500) { const r = await syncApi("mmte_chassis_save", { rows: rows.slice(i, i + 500) }); sum.copie.lignes += r.lignes || 0; sum.copie.nouveaux += r.nouveaux || 0; } };
+  // 1) nouveautés : premières pages, 4 par 4, tant qu'on trouve des châssis nouveaux (copie complète déjà faite)
+  if (prog.complete_at) {
+    for (let a = 1; a <= 40 && Date.now() - t0 < budget; a += 4) {
+      syncRunning.step = `Copie châssis · nouveautés page ${a}`;
+      const d = await off("mmteChassisPages", [a, a + 3], 200000);
+      if (d.etat !== "ok") { log("Copie châssis : " + (d.message || d.etat)); return false; }
+      const before = sum.copie.nouveaux; await send(d.rows); sum.copie.pages += d.rows.length ? (d.to - d.from + 1) : 0;
+      if (sum.copie.nouveaux === before || d.fin) break;
+    }
+  }
+  // 2) copie complète (ou nouvelle passe tous les 30 jours) : 20 pages à la fois
+  const stale = !prog.complete_at || Date.now() - Date.parse(prog.complete_at) > 30 * 864e5;
+  if (stale) {
+    let next = Number(prog.next) || 1; const passe = prog.passe || new Date().toISOString();
+    while (Date.now() - t0 < budget) {
+      syncRunning.step = `Copie châssis · page ${next}${prog.pages ? " / " + prog.pages : ""}`;
+      const d = await off("mmteChassisPages", [next, next + 19], 300000);
+      if (d.etat !== "ok" && !(d.rows && d.rows.length)) { log("Copie châssis : " + (d.message || d.etat)); break; }
+      await send(d.rows); sum.copie.pages += d.to - d.from + 1;
+      next = d.to + 1;
+      Object.assign(prog, { next, total: d.total || prog.total, pages: d.pages || prog.pages, passe });
+      if (d.fin) { Object.assign(prog, { next: 1, complete_at: new Date().toISOString(), passe: null }); await syncApi("sync_progress_set", { key: "chassis", value: prog }); log(`Copie châssis : copie complète terminée (${prog.total || "?"} lignes dans MMTE)`); break; }
+      await syncApi("sync_progress_set", { key: "chassis", value: prog });
+      if (d.etat !== "ok") break;
+    }
+  }
+  if (sum.copie.lignes) log(`Copie châssis : ${sum.copie.lignes} ligne(s) lue(s), ${sum.copie.nouveaux} nouvelle(s)${stale ? `, page ${prog.next || 1}/${prog.pages || "?"}` : ""}`);
+  return true;
+}
+// 1.9 : copie complète des registres reliés à un parc (onglet Entrées), refaite si le total a changé ou tous les 7 jours
+const regChassis = (v) => String(v || "").toUpperCase().replace(/^NON-D[ÉE]BARQU[ÉE]-/, "").replace(/[^A-Z0-9]/g, "");
+async function syncRegistresCopie(start, log, sum, budget) {
+  const t0 = Date.now(); sum.registresCopies = 0;
+  for (const co of (start.registres || []).filter((r) => r.parc_id)) {
+    if (Date.now() - t0 > budget) { log("Copie des registres : temps imparti atteint, la suite au prochain passage"); break; }
+    const key = "reg:" + co.company_id;
+    const prog = ((await syncApi("sync_progress_get", { key })) || {}).value || {};
+    syncRunning.step = `Copie registre ${co.company_name}`;
+    const first = await off("mmteRegistrePages", [co, "entrees", 1, 1, ""], 90000);
+    if (first.etat !== "ok") { log(`Copie registre ${co.company_name} : ${first.message || first.etat}`); continue; }
+    if (prog.at && prog.total === first.total && Date.now() - Date.parse(prog.at) < 7 * 864e5) continue;
+    const token = new Date().toISOString();
+    const map = (rows) => rows.map((r) => ({ chassis: regChassis(r["N° CHÂSSIS"]), bl: r["N° NUMÉRO BL"] || r["N° BL"] || "", enreg: r["DATE D'ENREGISTREMENT"] || "", depot: r["DATE DÉPÔT"] || "", jours: String(r["NOMBRE DE JOURS"] || r["JOURS"] || "").replace(/\D/g, ""), prorogation: "", besc: r["BESC"] || "", statut: r["STATUT"] || "" })).filter((r) => r.chassis.length >= 6);
+    let ok = true;
+    await syncApi("mmte_registre_copie_save", { company_id: co.company_id, token, rows: map(first.rows), fin: first.pages <= 1 });
+    for (let a = 2; a <= first.pages; a += 15) {
+      syncRunning.step = `Copie registre ${co.company_name} · page ${a}/${first.pages}`;
+      const b = Math.min(first.pages, a + 14);
+      const d = await off("mmteRegistrePages", [co, "entrees", a, b, ""], 170000);
+      if (d.etat !== "ok") { ok = false; log(`Copie registre ${co.company_name} : ${d.message || d.etat} (page ${a})`); break; }
+      await syncApi("mmte_registre_copie_save", { company_id: co.company_id, token, rows: map(d.rows), fin: b >= first.pages });
+    }
+    if (ok) { await syncApi("sync_progress_set", { key, value: { at: token, total: first.total } }); sum.registresCopies++; }
+  }
+  if (sum.registresCopies) log(`Copie des registres : ${sum.registresCopies} registre(s) recopié(s) en entier`);
+}
 // Dimanche : contrôle complet de chaque parc avec son registre (onglet Entrées), enregistré dans l'historique des contrôles
 async function syncControles(start, log, sum) {
   const parcs = {}; (start.parcs || []).forEach((p) => (parcs[p.id] = p.name));
@@ -150,11 +213,16 @@ async function syncControles(start, log, sum) {
     const name = parcs[pid]; if (!name || regs.length !== 1) continue;
     const co = regs[0]; const all = new Map();
     syncRunning.step = `Contrôle ${name}`;
+    const cp = await syncApi("mmte_registre_copie", { company_id: co.company_id }).catch(() => null);
+    if (cp && cp.rows && cp.rows.length && cp.vu_at && Date.now() - Date.parse(cp.vu_at) < 2 * 864e5) {
+      cp.rows.forEach((r) => all.set(r.chassis, { "N° CHÂSSIS": r.chassis, "DATE DÉPÔT": r.depot, "DATE D'ENREGISTREMENT": r.enreg, "N° NUMÉRO BL": r.bl, BESC: r.besc }));
+    } else {
     const first = await off("mmteRegistrePages", [co, "entrees", 1, 1, ""], 90000);
     if (first.etat !== "ok") { log(`Contrôle ${name} : ${first.message || first.etat}`); continue; }
     const add = (rows) => rows.forEach((r) => { const c = String(r["N° CHÂSSIS"] || "").toUpperCase().replace(/^NON-D[ÉE]BARQU[ÉE]-/, "").replace(/[^A-Z0-9]/g, ""); if (c.length >= 6) all.set(c, r); });
     add(first.rows);
     for (let a = 2; a <= first.pages; a += 15) { const d = await off("mmteRegistrePages", [co, "entrees", a, Math.min(first.pages, a + 14), ""], 170000); if (d.etat !== "ok") break; add(d.rows); }
+    }
     const frd = (x) => { const m = String(x || "").toLowerCase().match(/^(\d{1,2})\s+([a-zéû]+)\s+(\d{4})/); const M = { janvier: 1, février: 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, août: 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, décembre: 12, decembre: 12 }; return m && M[m[2]] ? `${m[3]}-${String(M[m[2]]).padStart(2, "0")}-${m[1].padStart(2, "0")}` : null; };
     const rows = [...all.entries()].map(([c, r]) => ({ chassis: c, depot: frd(r["DATE DÉPÔT"]), entry: null, registred: frd(r["DATE D'ENREGISTREMENT"]), data: { bl: r["N° NUMÉRO BL"] || "", besc: r["BESC"] || "", navire: "", manifeste: "", description: "" } }));
     await syncApi("mmte_sync", { rows, parc_names: [name], tous: false, source: `Registre MMTE « ${co.company_name} » — synchronisation du ${new Date().toLocaleString("fr-FR")}` });
@@ -182,10 +250,15 @@ async function syncRun(kind) {
     if (m.ok && kind !== "continu") {
       try { await syncCvq(start, log, sum); } catch (e) { status = "partielle"; log("CVQ interrompu : " + (e.message || e)); }
       try { await syncRegistres(start, log, sum); } catch (e) { status = "partielle"; log("Registres interrompus : " + (e.message || e)); }
+      if (kind === "complete") { try { await syncRegistresCopie(start, log, sum, 60 * 60e3); } catch (e) { status = "partielle"; log("Copie des registres interrompue : " + (e.message || e)); } }
       try { await syncMmteInfos((await syncCfg()).state, log, sum); } catch (e) { log("Tableau de bord / manifestes MMTE : " + (e.message || e)); }
     }
     const budget = kind === "complete" ? 3 * 3600e3 : kind === "continu" ? 4 * 60e3 : 45 * 60e3;
     await syncQueue(ses, log, sum, { cfg, backfill: kind === "complete" ? cfg.backfill : kind === "manuel" ? 200 : 0, budget: m.ok ? budget : Math.min(budget, 10 * 60e3) });
+    if (ses.mmte) {
+      const cb = kind === "complete" ? 120 * 60e3 : kind === "rapide" ? 20 * 60e3 : kind === "continu" ? 3 * 60e3 : 10 * 60e3;
+      try { await syncChassisCopie(kind === "continu" ? (t) => { if (/terminée|:\s*(?!\d)/.test(t) && !/ligne\(s\) lue/.test(t)) log(t); } : log, sum, cb); } catch (e) { log("Copie châssis interrompue : " + (e.message || e)); }
+    }
     mmteLu = m.ok;
     if (m.ok && (kind === "dimanche" || (kind === "complete" && new Date().getDay() === 0))) {
       try { await syncControles(start, log, sum); } catch (e) { status = "partielle"; log("Contrôles interrompus : " + (e.message || e)); }

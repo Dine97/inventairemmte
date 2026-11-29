@@ -37,7 +37,9 @@ function StkMmteCompare({ v, parcName, auto, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [saved, setSaved] = useState(null);
-  const stored = (v && v.data && v.data.mmte) || null;
+  // 6.30 : à défaut de fiche lue, la copie de la page Châssis de MMTE (manifeste, BL, dates, BESC, CVQ)
+  const cpy = v && v.data && v.data.mmte_copie;
+  const stored = (v && v.data && v.data.mmte) || (cpy ? { manifeste: cpy.manifeste || "", bl: cpy.bl || "", navire: "", date_arrivee: cpy.enreg || null, depot: cpy.depot || null, vehicule: "", annee: "", poids: "", besc: cpy.besc || "", cvq: cpy.cvq == null ? "" : cpy.cvq ? "Oui" : "Non", reception: "", reception_parc: "", statut: "", guce: null, at: cpy.at, copie: true } : null);
   const read = async () => {
     setBusy(true); setErr("");
     try {

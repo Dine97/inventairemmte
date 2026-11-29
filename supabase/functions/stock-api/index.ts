@@ -245,7 +245,7 @@ async function specsEnrich(maxVins: number) {
 }
 
 // ---- 6.26 : synchronisation MMTE / GUCE ----
-const SYNC_ACTIONS = new Set(["mmte_kpis_save", "mmte_manifestes_save", "sync_run_start", "sync_run_end", "sync_next", "sync_report", "ptu_cvq_save", "ptu_cvq_state", "mmte_registres", "mmte_registres_save", "mmte_totaux_save", "mmte_sync"]);
+const SYNC_ACTIONS = new Set(["mmte_chassis_save", "mmte_registre_copie_save", "mmte_registre_copie", "sync_progress_get", "sync_progress_set", "mmte_kpis_save", "mmte_manifestes_save", "sync_run_start", "sync_run_end", "sync_next", "sync_report", "ptu_cvq_save", "ptu_cvq_state", "mmte_registres", "mmte_registres_save", "mmte_totaux_save", "mmte_sync"]);
 async function sha256hex(t: string) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""); }
 async function identifySync(key: string): Promise<Who & { syncId: number }> {
   if (key.length < 40) throw new ApiError("CLE_POSTE_INVALIDE", 401);
@@ -416,6 +416,36 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     if (rows.length) must(await sb.from("mmte_manifestes").upsert(rows, { onConflict: "numero" }));
     return { ok: true, n: rows.length };
   },
+  // 6.30 : copie de MMTE (page Châssis, registres) par le poste synchroniseur
+  async mmte_chassis_save(p, who: any) {
+    if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    const rows = (Array.isArray(p.rows) ? p.rows : []).slice(0, 2000).map((r: any) => ({ chassis: cutS(r && r.chassis, 60), manifeste: cutS(r && r.manifeste, 40), bl: cutS(r && r.bl, 40), enreg: cutS(r && r.enreg, 40), depot: cutS(r && r.depot, 40), cvq: cutS(r && r.cvq, 5), besc: cutS(r && r.besc, 30) }));
+    return must(await sb.rpc("stock_mmte_chassis_upsert", { p_rows: rows }));
+  },
+  async mmte_registre_copie_save(p, who: any) {
+    if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    const rows = (Array.isArray(p.rows) ? p.rows : []).slice(0, 3000).map((r: any) => ({ chassis: cutS(r && r.chassis, 60), bl: cutS(r && r.bl, 40), enreg: cutS(r && r.enreg, 40), depot: cutS(r && r.depot, 40), jours: cutS(r && r.jours, 10), prorogation: cutS(r && r.prorogation, 20), besc: cutS(r && r.besc, 30), statut: cutS(r && r.statut, 40) }));
+    return must(await sb.rpc("stock_mmte_registre_copie", { p_company: cutS(p.company_id, 40), p_token: String(p.token), p_rows: rows, p_fin: !!p.fin }));
+  },
+  async mmte_registre_copie(p, who: any) {
+    if (!who.syncId) adminOnly(who);
+    const company = cutS(p.company_id, 40);
+    const rows = [] as any[];
+    for (let from = 0; from < 20000; from += 1000) {
+      const part = must(await sb.from("mmte_registre_lignes").select("chassis,bl,enreg,depot,jours,prorogation,besc,statut,vu_at").eq("company_id", company).order("chassis").range(from, from + 999)) as any[];
+      rows.push(...part); if (part.length < 1000) break;
+    }
+    return { rows, vu_at: rows.reduce((a: string, r: any) => (r.vu_at > a ? r.vu_at : a), "") || null };
+  },
+  async sync_progress_get(p, who: any) {
+    agentOnly(who);
+    return (must(await sb.from("sync_progress").select("value,at").eq("key", cutS(p.key, 60)).maybeSingle()) as any) || null;
+  },
+  async sync_progress_set(p, who: any) {
+    if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    must(await sb.from("sync_progress").upsert({ key: cutS(p.key, 60), value: p.value && typeof p.value === "object" ? p.value : {}, at: new Date().toISOString() }, { onConflict: "key" }));
+    return { ok: true };
+  },
   async mmte_kpis() {
     const kpis = must(await sb.from("mmte_kpis").select("key,label,valeur,at").order("label"));
     const { count } = await sb.from("mmte_manifestes").select("numero", { count: "exact", head: true });
@@ -435,14 +465,19 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     const q = must(await sb.from("sync_queue").select("reason,priority").is("done_at", null).limit(5000)) as any[];
     const par: Record<string, number> = {}; q.forEach((x) => (par[x.reason] = (par[x.reason] || 0) + 1));
     const cov = must(await sb.rpc("stock_sync_couverture")) as any;
-    return { runs, keys, file: { total: q.length, par }, couverture: cov };
+    const prog = must(await sb.from("sync_progress").select("key,value,at").in("key", ["chassis"])) as any[];
+    const { count: copie } = await sb.from("mmte_chassis").select("chassis", { count: "exact", head: true });
+    const { count: regl } = await sb.from("mmte_registre_lignes").select("chassis", { count: "exact", head: true });
+    return { runs, keys, file: { total: q.length, par }, couverture: cov, copie: { chassis: copie || 0, registres: regl || 0, avancement: (prog.find((x) => x.key === "chassis") || {}).value || null } };
   },
-  async chassis_info(p) {
+  async chassis_info(p, who: any) {
     const ch = String(p.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "");
     if (ch.length < 6) throw new ApiError("CHASSIS_INVALIDE");
     const row = must(await sb.from("sync_chassis").select("*").eq("chassis", ch).maybeSingle());
+    const copie = must(await sb.from("mmte_chassis").select("manifeste,bl,enreg,depot,cvq,besc,vu_at").eq("chassis", ch).maybeSingle());
+    const registres = who && who.isAdmin ? must(await sb.from("mmte_registre_lignes").select("company_id,bl,enreg,depot,jours,statut,vu_at").eq("chassis", ch).limit(5)) as any[] : [];
     const q = must(await sb.from("sync_queue").select("reason,requested_at,taken_at").eq("chassis", ch).is("done_at", null).maybeSingle());
-    return { chassis: ch, fiche: row, file: q };
+    return { chassis: ch, fiche: row, file: q, copie, registres };
   },
   async ptu_cvq_save(p, who) {
     await can(who, "manifestes");

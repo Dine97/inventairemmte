@@ -413,6 +413,50 @@ async function mmteManifesteChassis(numero, retried) {
   return { etat: "ok", numero, total, rows };
 }
 
+// ---- 1.9 : copie de la page Châssis (toutes les lignes, 50 par page), pages from..to — lecture seule ----
+function chassisRows(x) {
+  const trs = [...x.querySelectorAll("table tr")];
+  const head = trs.find((tr) => /CH[ÂA]SSIS/i.test(tr.textContent) && /MANIFESTE/i.test(tr.textContent));
+  const hdr = head ? [...head.cells].map((td) => clean(td.textContent).toUpperCase()) : [];
+  const ix = (re) => hdr.findIndex((h) => re.test(h));
+  const iM = ix(/MANIFESTE/), iB = ix(/BL/), iC = ix(/CH[ÂA]SSIS/), iE = ix(/ENREGISTREMENT/), iD = ix(/D[ÉE]P[ÔO]T/), iQ = ix(/CVQ/), iS = ix(/BESC/);
+  const out = [];
+  trs.filter((tr) => tr !== head && tr.cells.length > 5).forEach((tr) => {
+    const t = (i) => (i >= 0 && tr.cells[i] ? clean(tr.cells[i].textContent) : "");
+    const ch = t(iC);
+    if (!ch || ch.length < 5) return;
+    out.push({ chassis: ch, manifeste: t(iM), bl: t(iB), enreg: t(iE), depot: t(iD), besc: t(iS), cvq: iQ >= 0 && tr.cells[iQ] ? (clean(tr.cells[iQ].textContent) || svgOuiNon(tr.cells[iQ])) : "" });
+  });
+  return out;
+}
+async function mmteChassisPages(from, to, retried) {
+  const ctx = await mmteContext(retried);
+  if (ctx.etat) return ctx;
+  const c = { csrf: ctx.csrf, comp: { fingerprint: ctx.comp.fingerprint, serverMemo: JSON.parse(JSON.stringify(ctx.comp.serverMemo)) } };
+  const post = async (upd) => {
+    const r = await get(MMTE + "/livewire/message/chassis-table", { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/html, application/xhtml+xml", "X-CSRF-TOKEN": c.csrf, "X-Livewire": "true" },
+      body: JSON.stringify({ fingerprint: c.comp.fingerprint, serverMemo: c.comp.serverMemo, updates: upd }) });
+    if (!r || !r.ok || !/json/.test(r.headers.get("content-type") || "")) return null;
+    const j = await r.json(); const sm = j.serverMemo || {};
+    c.comp.serverMemo = { ...c.comp.serverMemo, ...sm, data: { ...c.comp.serverMemo.data, ...(sm.data || {}) } };
+    return parse((j.effects && j.effects.html) || "");
+  };
+  // recherche vide : toute la liste
+  if (c.comp.serverMemo.data && c.comp.serverMemo.data.numeroAtp) { const d0 = await post([{ type: "syncInput", payload: { id: "v0", name: "numeroAtp", value: "" } }]); if (!d0) { if (!retried) return mmteChassisPages(from, to, true); return KO("MMTE n'a pas répondu (liste des châssis)."); } }
+  const a = Math.max(1, Number(from) || 1), b = Math.max(a, Math.min(Number(to) || a, a + 59));
+  const rows = []; let total = null;
+  for (let p = a; p <= b; p++) {
+    const d = await post([{ type: "callMethod", payload: { id: "p" + p, method: "gotoPage", params: [p, "page"] } }]);
+    if (!d) { if (p === a && !retried) return mmteChassisPages(from, to, true); return { etat: rows.length ? "ok" : "page_indisponible", message: "MMTE n'a pas répondu (page " + p + ").", rows, total, from: a, to: p - 1 }; }
+    if (total == null) total = docTotal(d);
+    const got = chassisRows(d);
+    rows.push(...got);
+    if (!got.length) return { etat: "ok", rows, total, from: a, to: p, fin: true };
+  }
+  const pages = total ? Math.ceil(total / 50) : null;
+  return { etat: "ok", rows, total, pages, from: a, to: b, fin: pages != null && b >= pages };
+}
+
 // ---- 1.7 : tableau de bord MMTE (chiffres) et liste des manifestes — lecture seule, page lue telle quelle ----
 async function mmteDashboard() {
   const r = await get(MMTE + "/roulant/dashboard");
@@ -496,5 +540,5 @@ async function siteLogin(site, user, pass) {
 // Vérification de connexion (assistant d'installation) : la page de recherche s'ouvre-t-elle avec la session ?
 async function mmteStatus() { const c = await mmteContext(true); return c.etat ? c : { etat: "connecte" }; }
 async function guceStatus() { const c = await guceContext(true); return c.etat ? c : { etat: "connecte" }; }
-self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages, mmteCvqManifestes, mmteCvqListe, siteLogin, mmteDashboard, mmteManifestes, mmteManifesteChassis };
+self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages, mmteCvqManifestes, mmteCvqListe, siteLogin, mmteDashboard, mmteManifestes, mmteManifesteChassis, mmteChassisPages };
 })();

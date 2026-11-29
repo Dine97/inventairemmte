@@ -63,14 +63,25 @@ function StkParcRegistre({ parcId, parcName, ourRows, onShowStock }) {
     if (!ch.length) return;
     try { const res = await stkCall("lookup", { chassis: ch }); const m = {}; (res || []).forEach((x) => (m[x.saisi] = x)); setLook((o) => ({ ...o, ...m })); } catch (e) {}
   };
+  // 6.30 : copie complète de l'onglet Entrées faite par le poste synchroniseur (lisible sans extension)
+  const [copie, setCopie] = useState(null);
+  useEffect(() => { setCopie(null); if (cur && isAdmin) stkCall("mmte_registre_copie", { company_id: cur.company_id }).then((d) => setCopie(d && d.rows && d.rows.length ? d : null)).catch(() => {}); }, [cur && cur.company_id]);
+  const COPIE_PAGE = 25;
   const loadPage = async (t, p, s) => {
-    if (!cur || !extOk) return;
+    if (!cur) return;
+    if (t === "entrees" && copie) {
+      const S = String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const all = S ? copie.rows.filter((r) => r.chassis.includes(S) || String(r.bl || "").toUpperCase().includes(S)) : copie.rows;
+      const rows = all.slice((p - 1) * COPIE_PAGE, p * COPIE_PAGE).map((r) => ({ chassis: r.chassis, bl: r.bl || "", enreg: r.enreg, depot: r.depot, jours: r.jours == null ? "" : String(r.jours), besc: r.besc || "", statut: r.statut || "" }));
+      setPg({ total: all.length, pages: Math.max(1, Math.ceil(all.length / COPIE_PAGE)), rows, copie: true }); lookup(rows); return;
+    }
+    if (!extOk) { setPg(null); return; }
     setBusy("page"); setErr("");
     try { const d = await call("mmteRegistrePages", [cur, t, p, p, s || ""], 90000); const rows = d.rows.map(stkRegRow); setPg({ total: d.total, pages: d.pages, rows, raw: d.rows }); lookup(rows); }
     catch (e) { setErr(String(e.message || e)); setPg(null); }
     setBusy("");
   };
-  useEffect(() => { if (cur && extOk) loadPage(tab, page, search); }, [cur && cur.company_id, tab, page, search, extOk]);
+  useEffect(() => { if (cur && (extOk || copie)) loadPage(tab, page, search); }, [cur && cur.company_id, tab, page, search, extOk, copie]);
   const relireTotaux = async () => {
     setBusy("totaux"); setErr("");
     try {
@@ -81,6 +92,16 @@ function StkParcRegistre({ parcId, parcName, ourRows, onShowStock }) {
       setRegs((rs) => rs.map((r) => (r.company_id === cur.company_id ? { ...r, totaux: tot, totaux_at: new Date().toISOString() } : r)));
     } catch (e) { setErr(String(e.message || e)); }
     setBusy("");
+  };
+  // 6.30 : contrôle à partir de la copie (sans extension, immédiat)
+  const controlerCopie = async () => {
+    setErr(""); setCtl(null); setCtlRun({ done: 1, pages: 1, n: copie.rows.length, phase: "controle" });
+    try {
+      const rows = copie.rows.map((r) => ({ chassis: r.chassis, depot: r.depot, entry: null, registred: r.enreg, data: { bl: r.bl || "", besc: r.besc || "", navire: "", manifeste: "", description: "" } }));
+      const res = await stkCall("mmte_sync", { rows, parc_names: [parcName], tous: false, source: `Copie du registre MMTE « ${cur.company_name} » du ${new Date(copie.vu_at).toLocaleString("fr-FR")}` });
+      setCtl(res); loadLast(); C.reloadDash && C.reloadDash();
+    } catch (e) { setErr(stkErrText(e)); }
+    setCtlRun(null);
   };
   // Contrôle sans fichier : tout l'onglet Entrées du registre, puis le contrôle habituel
   const controler = async () => {
@@ -135,9 +156,10 @@ function StkParcRegistre({ parcId, parcName, ourRows, onShowStock }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex-1 min-w-[240px]">
           <div className="font-bold text-[#0B1F38] text-lg">Registre MMTE {regs.length > 1 ? <select value={cur.company_id} onChange={(e) => { setCur(regs.find((r) => r.company_id === e.target.value)); setPage(1); setPg(null); }} className={`${stkInput} inline-block w-auto ml-1 !py-1`}>{regs.map((r) => <option key={r.company_id} value={r.company_id}>{r.company_name}</option>)}</select> : <>« {cur.company_name} »</>}</div>
-          <div className="text-xs text-slate-500">Lecture seule dans MMTE{cur.totaux_at ? ` · totaux lus le ${new Date(cur.totaux_at).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}{cur.company_number ? ` · agrément ${cur.company_number}` : ""}</div>
+          <div className="text-xs text-slate-500">Lecture seule dans MMTE{cur.totaux_at ? ` · totaux lus le ${new Date(cur.totaux_at).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}{cur.company_number ? ` · agrément ${cur.company_number}` : ""}{copie ? ` · copie complète des entrées (${Number(copie.rows.length).toLocaleString("fr-FR")}) du ${stkSyncWhen(copie.vu_at)}` : ""}</div>
         </div>
         {extOk && <StkBtn small onClick={relireTotaux} disabled={!!busy || !!ctlRun} data-testid="reg-totaux"><RefreshCw size={15} /> {busy === "totaux" ? "Lecture…" : "Relire les totaux"}</StkBtn>}
+        {copie && stkCanEdit(C) && <StkBtn small onClick={controlerCopie} disabled={!!busy || !!ctlRun} data-testid="reg-controle-copie"><ShieldCheck size={15} /> Contrôler avec la copie du {stkSyncWhen(copie.vu_at)}</StkBtn>}
         {extOk && stkCanEdit(C) && <StkBtn small kind="primary" onClick={controler} disabled={!!busy || !!ctlRun} data-testid="reg-controle"><ShieldCheck size={15} /> Contrôler avec MMTE</StkBtn>}
       </div>
       {!extOk && <StkMsg tone="warn">{ver ? "Extension à mettre à jour (1.4) pour lire le registre." : "L'extension « Recherche MMTE et GUCE » est nécessaire pour lire le registre : voir l'écran Recherche MMTE / GUCE."} Les totaux déjà lus restent affichés.</StkMsg>}
@@ -160,9 +182,9 @@ function StkParcRegistre({ parcId, parcName, ourRows, onShowStock }) {
       {err && <StkMsg tone="warn">{err}</StkMsg>}
     </StkCard>
     {ctl && <StkMmteResult ctl={ctl} />}
-    {extOk && <StkCard className="p-4 md:p-5 space-y-3">
+    {(extOk || copie) && <StkCard className="p-4 md:p-5 space-y-3">
       <div ref={listRef} className="flex flex-wrap items-center gap-2 scroll-mt-4">
-        <div className="font-bold text-[#0B1F38] flex-1">{STK_REG_TABS.find((t) => t.key === tab).label}{pg ? <span className="text-slate-500 font-semibold text-sm"> · {fmt(pg.total)} ligne{pg.total > 1 ? "s" : ""}{search ? ` pour « ${search} »` : ""}</span> : ""}</div>
+        <div className="font-bold text-[#0B1F38] flex-1">{STK_REG_TABS.find((t) => t.key === tab).label}{pg ? <span className="text-slate-500 font-semibold text-sm"> · {fmt(pg.total)} ligne{pg.total > 1 ? "s" : ""}{search ? ` pour « ${search} »` : ""}{pg.copie ? ` · copie du ${stkSyncWhen(copie && copie.vu_at)}` : ""}</span> : ""}</div>
         <form onSubmit={(e) => { e.preventDefault(); setPage(1); setSearch(q.trim().toUpperCase()); }} className="flex gap-1.5"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher un châssis dans MMTE" className={`${stkInput} !w-[230px]`} data-testid="reg-q" /><StkBtn small type="submit"><Search size={15} /></StkBtn>{search && <StkBtn small type="button" onClick={() => { setQ(""); setSearch(""); setPage(1); }}>Effacer</StkBtn>}</form>
         <StkExportBar disabled={!pg || !pg.rows.length} onXlsx={exportPage} onPdf={() => stkPrintPdf(`Registre MMTE — ${cur.company_name}`, [`${STK_REG_TABS.find((t) => t.key === tab).label} · page ${page} sur ${pg.pages}`], [{ h: "N° BL", k: "bl" }, { h: "Châssis", k: "chassis" }, { h: "Enregistré le", x: (r) => stkFmt(r.enreg) }, { h: "Dépôt le", x: (r) => stkFmt(r.depot) }, { h: "Jours", k: "jours" }, { h: "BESC", k: "besc" }, { h: "Statut", k: "statut" }], pg.rows, true)} />
       </div>
@@ -183,7 +205,7 @@ function StkParcRegistre({ parcId, parcName, ourRows, onShowStock }) {
           <StkBtn small disabled={page >= pg.pages || !!busy} onClick={() => setPage(page + 1)} data-testid="reg-suivant">Suivant »</StkBtn>
         </div>}
       </>}
-      <div className="text-xs text-slate-500">Cliquez sur une ligne pour ouvrir la fiche du véhicule (comparaison parc / MMTE, historique MMTE et GUCE). Pages de 10 lignes lues dans MMTE à la demande.</div>
+      <div className="text-xs text-slate-500">Cliquez sur une ligne pour ouvrir la fiche du véhicule (comparaison parc / MMTE, historique MMTE et GUCE). {pg && pg.copie ? "Onglet Entrées affiché depuis la copie faite par le poste synchroniseur (sans extension) ; les autres onglets sont lus dans MMTE à la demande." : "Pages de 10 lignes lues dans MMTE à la demande."}</div>
     </StkCard>}
     {fiche && <StkMmteFicheModal chassis={fiche} parcName={parcName} onClose={() => setFiche(null)} />}
   </div>;
