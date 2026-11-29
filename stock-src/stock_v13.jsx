@@ -102,6 +102,20 @@ function StkTechSearch() {
       if (p.ecart === "annee") r = r.filter((x) => x.incAnnee);
       if (p.ecart === "tout") r = r.filter((x) => x.incMarque || x.incAnnee);
       setRows(r);
+      // 6.31 : historique (résumé lisible des filtres)
+      { const L = { pays: "pays", marques: "marques", modeles: "modèles", types: "types", carrosseries: "carrosseries", energies: "énergies", moteurs: "moteurs", cylindres: "cylindres", transmissions: "transmissions" };
+        const parts = [];
+        Object.keys(L).forEach((k) => { if (Array.isArray(p[k]) && p[k].length) parts.push(p[k].length <= 3 ? p[k].map((v) => k === "pays" ? stkPaysNom(v) : k === "energies" ? (STK_ENERGIE[v] || v) : stkTitle(String(v))).join(", ") : `${p[k].length} ${L[k]}`); });
+        if (p.modele) parts.push(p.modele);
+        if (p.annee_min || p.annee_max) parts.push(`année ${p.annee_min || "…"}–${p.annee_max || "…"}`);
+        if (p.hp_min || p.hp_max) parts.push(`${p.hp_min || "…"}–${p.hp_max || "…"} ch`);
+        if (p.cyl_min || p.cyl_max) parts.push(`${p.cyl_min || "…"}–${p.cyl_max || "…"} L`);
+        if (p.parc_id) parts.push((dash.find((d) => String(d.parc_id) === String(p.parc_id)) || {}).parc || "parc");
+        if (p.statut === "sorti") parts.push("sortis"); else if (!p.statut) parts.push("présents et sortis");
+        if (p.situation) parts.push(p.situation);
+        if (p.ecart) parts.push("écart " + p.ecart);
+        const lab = parts.join(" · ") || "Tous les véhicules présents";
+        stkRechLog("technique", lab, { kind: "filtres", resume: r.length ? `${r.length} véhicule(s)` : "Aucun véhicule", payload: { label: lab, f: p } }); }
     } catch (e) { setErr(stkErrText(e)); }
     setBusy(false);
   };
@@ -167,7 +181,7 @@ function StkTechSearch() {
           </div>
         </div>
       </form>
-      <div className="pt-3 mt-3 border-t border-slate-100"><StkSavedFilters current={f} onApply={applySaved} tech /></div>
+      <div className="pt-3 mt-3 border-t border-slate-100 flex flex-wrap items-start gap-2"><StkRecentes ecran="technique" bouton onPick={(r) => applySaved((r.payload && r.payload.f) || {})} /><div className="flex-1 min-w-[200px]"><StkSavedFilters current={f} onApply={applySaved} tech /></div></div>
     </StkCard>
     {err && <StkMsg tone="err">{err}</StkMsg>}
     {rows && <StkCard className="p-4 md:p-5 space-y-4" data-testid="tech-results">

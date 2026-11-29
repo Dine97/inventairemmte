@@ -301,9 +301,11 @@ function StkPlatformSearch() {
     return () => { window.removeEventListener("stk-bcr", f); clearTimeout(t); };
   }, []);
   const list = useMemo(() => [...new Set(String(text).split(/[\s,;]+/).map(stkPfNorm).filter((c) => c.length >= 5))], [text]);
-  const start = () => {
-    if (!list.length) return;
-    const n = stkPfAdd(list, !!ver, !run);
+  const start = (over) => {
+    const L = Array.isArray(over) ? over : list;
+    if (!L.length) return;
+    stkRechLog("mmte_guce", L.slice(0, 400).join(" "), L.length > 1 ? { kind: "liste", resume: `${L.length} châssis`, payload: { n: L.length, list: L.slice(0, 500) } } : { kind: "texte" });
+    const n = stkPfAdd(L, !!ver, !run);
     if (!run) setSel(null);
     if (run && toast) toast(n ? `${n} châssis ajouté(s) à la recherche en cours.` : "Ces châssis sont déjà dans la recherche.");
     setText("");
@@ -358,12 +360,14 @@ function StkPlatformSearch() {
     <StkPageHead title="Recherche MMTE et GUCE" sub="Un ou plusieurs châssis : situation dans nos stocks, fiche et historique complet dans MMTE et dans le GUCE. Information seulement : rien n'est modifié." />
     <StkCard className="p-4 md:p-5 space-y-3">
       <StkPfSetup ver={ver} me={C.me} toast={toast} />
-      <textarea data-testid="bcr-saisie" value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder={"Collez un ou plusieurs châssis (un par ligne, ou séparés par des espaces)\nWAUZZZ4F46N176736"} className={`${stkInput} font-plex-mono`} />
+      <StkRecentes ecran="mmte_guce" onPick={(r) => start((r.payload && r.payload.list) || String(r.q).split(/\s+/).filter(Boolean))}>
+        <textarea data-testid="bcr-saisie" value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder={"Collez un ou plusieurs châssis (un par ligne, ou séparés par des espaces)\nWAUZZZ4F46N176736"} className={`${stkInput} font-plex-mono w-full`} />
+      </StkRecentes>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-slate-600">{list.length.toLocaleString("fr-FR")} châssis{list.length > 500 ? " (500 au plus par recherche)" : ""}</span>
         <span className="flex-1" />
         {run && <StkBtn kind="danger" onClick={() => { STK_PF.stop = true; stkPfNotify(); }} data-testid="bcr-stop">Arrêter</StkBtn>}
-        <StkBtn kind="primary" disabled={!list.length} onClick={start} data-testid="bcr-go"><Search size={16} /> {run ? "Ajouter à la recherche" : "Rechercher"}</StkBtn>
+        <StkBtn kind="primary" disabled={!list.length} onClick={() => start()} data-testid="bcr-go"><Search size={16} /> {run ? "Ajouter à la recherche" : "Rechercher"}</StkBtn>
       </div>
       {rows.length > 0 && ver && <div className="space-y-1"><div className="flex justify-between text-xs text-slate-500"><span>{run ? "Recherche en cours (vous pouvez continuer à travailler ou changer d'écran)…" : "Terminé"} : {done} / {rows.length}</span><span>MMTE : {cnt("mmte", "trouve")} trouvé(s), {cnt("mmte", "non_trouve")} non trouvé(s) · GUCE : {cnt("guce", "trouve")} trouvé(s), {cnt("guce", "non_trouve")} non trouvé(s)</span></div><div className="h-1.5 rounded-full bg-slate-200 overflow-hidden"><div className="h-full bg-[#1B4F8C] transition-all" style={{ width: `${Math.max(2, Math.round((done / rows.length) * 100))}%` }} /></div></div>}
       {nc && <StkMsg tone="warn">Vous n'êtes pas connecté à une des plateformes dans ce navigateur. Connectez-vous ({<button className="underline font-bold" onClick={() => stkBcrCall("open", { site: "mmte" })}>MMTE</button>} · {<button className="underline font-bold" onClick={() => stkBcrCall("open", { site: "guce" })}>GUCE</button>}), puis relancez la recherche.</StkMsg>}

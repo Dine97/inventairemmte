@@ -416,6 +416,50 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     if (rows.length) must(await sb.from("mmte_manifestes").upsert(rows, { onConflict: "numero" }));
     return { ok: true, n: rows.length };
   },
+  // 6.31 : historique des recherches (Récentes par utilisateur et par écran ; journal pour l'administrateur)
+  async recherche_log(p, who: any) {
+    if (who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    const q = cutS(p.q, 2000); if (!q) return { ok: false };
+    const ecran = cutS(p.ecran, 30);
+    const payload = p.payload && typeof p.payload === "object" ? p.payload : null;
+    if (payload && JSON.stringify(payload).length > 60000) throw new ApiError("TROP_GRAND");
+    // même recherche relancée dans la minute : on met à jour la ligne au lieu d'en ajouter une
+    const last = must(await sb.from("stock_recherches").select("id,q,at").eq("uid", who.uid).eq("ecran", ecran).order("at", { ascending: false }).limit(1).maybeSingle()) as any;
+    const row = { uid: who.uid, user_name: cutS(who.name, 120), ecran, q, kind: cutS(p.kind, 20) || "texte", resume: cutS(p.resume, 300), payload, at: new Date().toISOString(), masque: false };
+    if (last && last.q === q && Date.now() - Date.parse(last.at) < 60e3) must(await sb.from("stock_recherches").update(row).eq("id", last.id));
+    else must(await sb.from("stock_recherches").insert(row));
+    if (Math.random() < 0.02) await sb.rpc("stock_recherches_purge");
+    return { ok: true };
+  },
+  async recherches_recentes(p, who: any) {
+    if (who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    return must(await sb.rpc("stock_recherches_recentes", { p_uid: who.uid, p_ecran: cutS(p.ecran, 30), p_n: Math.min(50, Math.max(1, Number(p.n) || 10)) }));
+  },
+  async recherche_epingle(p, who: any) {
+    const row = must(await sb.from("stock_recherches").select("id,uid").eq("id", Number(p.id)).maybeSingle()) as any;
+    if (!row || row.uid !== who.uid) throw new ApiError("INTROUVABLE", 404);
+    must(await sb.from("stock_recherches").update({ epingle: !!p.on, masque: false }).eq("id", row.id));
+    return { ok: true };
+  },
+  // « effacer » cache la recherche dans les Récentes de l'utilisateur ; le journal de l'administrateur la garde 12 mois
+  async recherche_effacer(p, who: any) {
+    if (who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    let qy = sb.from("stock_recherches").update({ masque: true, epingle: false }).eq("uid", who.uid);
+    if (p.tout) qy = qy.eq("ecran", cutS(p.ecran, 30)).eq("epingle", false);
+    else { const row = must(await sb.from("stock_recherches").select("q,ecran").eq("id", Number(p.id)).eq("uid", who.uid).maybeSingle()) as any; if (!row) return { ok: true }; qy = qy.eq("ecran", row.ecran).eq("q", row.q); }
+    must(await qy);
+    return { ok: true };
+  },
+  async recherches_journal(p, who: any) {
+    adminOnly(who);
+    let qy = sb.from("stock_recherches").select("id,user_name,uid,ecran,q,kind,resume,at").order("at", { ascending: false }).limit(Math.min(5000, Math.max(1, Number(p.limit) || 1000)));
+    if (p.q) qy = qy.ilike("q", "%" + cutS(p.q, 60).replace(/[%_,()]/g, "") + "%");
+    if (p.ecran) qy = qy.eq("ecran", cutS(p.ecran, 30));
+    if (p.user) qy = qy.ilike("user_name", "%" + cutS(p.user, 60).replace(/[%_,()]/g, "") + "%");
+    if (p.from) qy = qy.gte("at", cutS(p.from, 10) + "T00:00:00");
+    if (p.to) qy = qy.lte("at", cutS(p.to, 10) + "T23:59:59");
+    return must(await qy);
+  },
   // 6.30 : copie de MMTE (page Châssis, registres) par le poste synchroniseur
   async mmte_chassis_save(p, who: any) {
     if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);

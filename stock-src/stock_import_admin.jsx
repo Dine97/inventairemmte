@@ -305,7 +305,7 @@ function StkAdmin() {
   const [tab, setTab] = useState("params");
   return <>
     <StkPageHead title="Administration du suivi des stocks" sub="Contrôle total : paramètres, parcs, lecture des fichiers, journal et corbeille. Véhicules et mouvements se modifient depuis leur fiche." />
-    <StkTabs tabs={[{ key: "params", label: "Paramètres" }, { key: "users", label: "Utilisateurs" }, { key: "parcs", label: "Parcs" }, { key: "backup", label: "Sauvegarde" }, { key: "syn", label: "Noms de colonnes" }, { key: "tpl", label: "Modèles de fichiers" }, { key: "alias", label: "Châssis corrigés" }, { key: "audit", label: "Journal" }, { key: "errors", label: "Erreurs récentes" }, { key: "trash", label: "Corbeille" }]} value={tab} onChange={setTab} />
+    <StkTabs tabs={[{ key: "params", label: "Paramètres" }, { key: "users", label: "Utilisateurs" }, { key: "parcs", label: "Parcs" }, { key: "backup", label: "Sauvegarde" }, { key: "syn", label: "Noms de colonnes" }, { key: "tpl", label: "Modèles de fichiers" }, { key: "alias", label: "Châssis corrigés" }, { key: "audit", label: "Journal" }, { key: "recherches", label: "Journal des recherches" }, { key: "errors", label: "Erreurs récentes" }, { key: "trash", label: "Corbeille" }]} value={tab} onChange={setTab} />
     {tab === "users" && <StkAdminUsers />}
     {tab === "backup" && <StkAdminBackup />}
     {tab === "alias" && <StkAdminAliases />}
@@ -314,6 +314,7 @@ function StkAdmin() {
     {tab === "syn" && <StkAdminSynonyms />}
     {tab === "tpl" && <StkAdminTemplates />}
     {tab === "audit" && <StkAdminAudit />}
+    {tab === "recherches" && <StkAdminRecherches />}
     {tab === "errors" && <StkAdminErrors />}
     {tab === "trash" && <StkAdminTrash />}
   </>;

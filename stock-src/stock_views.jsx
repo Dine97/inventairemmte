@@ -112,10 +112,10 @@ function StkQuickSearch({ big }) {
   const submit = (v) => { const t = String(v || q).trim(); if (!t) return; go("search", { q: t }); };
   return <div>
     <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="flex gap-2">
-      <div className="relative flex-1">
-        <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+      <StkRecentes ecran="recherche" className="flex-1" onPick={(r) => go("search", r.kind === "filtres" && r.payload && r.payload.f ? r.payload.f : { q: r.q })}>
+        <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 z-10" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Châssis (complet ou 6 derniers caractères), marque, navire, BL..." className={`${stkInput} pl-10 ${big ? "py-3 text-base" : ""}`} />
-      </div>
+      </StkRecentes>
       <StkBtn kind="primary" type="submit">Rechercher</StkBtn>
       <StkBtn type="button" onClick={() => setScan(true)} title="Scanner un code-barres ou un QR code"><ScanLine size={18} /><span className="hidden sm:inline">Scanner</span></StkBtn>
     </form>
@@ -369,6 +369,12 @@ function StkSearch({ preset }) {
       if (p.situation === "disponible") params.depot_from = stkAddDays(today, -cfg.duree + cfg.seuil + 1);
       if (p.situation) params.statut = "present";
       const r = await stkCall("search", params);
+      // 6.31 : historique
+      { const filtres = ["parc_id", "statut", "navire", "marque", "arr_from", "arr_to", "situation", "field"].filter((k) => p[k]).concat(p.sans_date ? ["sans_date"] : []);
+        const nomParc = p.parc_id ? ((dash.find((d) => String(d.parc_id) === String(p.parc_id)) || {}).parc || "") : "";
+        const lab = [p.q, p.navire && `navire ${p.navire}`, p.marque && `marque ${p.marque}`, nomParc, p.statut === "present" ? "présents" : p.statut === "sorti" ? "sortis" : "", p.situation, p.arr_from && `du ${stkFmt(p.arr_from)}`, p.arr_to && `au ${stkFmt(p.arr_to)}`, p.sans_date && "sans date d'arrivée"].filter(Boolean).join(" · ");
+        const res = r.length === 1 ? (r[0].parc ? `Présent · ${r[0].parc.name}` : "Sorti") : r.length ? `${r.length >= 2000 ? "2 000+" : r.length} véhicule(s)` : "Aucun véhicule";
+        if (lab) stkRechLog("recherche", filtres.length ? lab : p.q, filtres.length ? { kind: "filtres", resume: res, payload: { label: lab, f: p } } : { kind: "texte", resume: res }); }
       setLastQ(p.field === "chassis" || !p.navire ? p.q || "" : "");
       setRows(r.map((x) => ({ ...x, parcName: x.parc ? x.parc.name : null })));
       if (r.length === 1 && p.q && !over) openVehicle({ id: r[0].id });
@@ -400,7 +406,9 @@ function StkSearch({ preset }) {
     <StkCard className="p-4 md:p-5">
       <form onSubmit={(e) => { e.preventDefault(); run(); }} className="space-y-3">
         <div className="flex gap-2">
-          <input autoFocus value={f.q} onChange={set("q")} placeholder="Châssis complet ou partiel, marque, modèle, navire, manifeste, BL, importateur" className={`${stkInput} flex-1 py-3 text-base`} />
+          <StkRecentes ecran="recherche" className="flex-1" onPick={(r) => applySaved(r.kind === "filtres" && r.payload && r.payload.f ? r.payload.f : { q: r.q })}>
+            <input autoFocus value={f.q} onChange={set("q")} placeholder="Châssis complet ou partiel, marque, modèle, navire, manifeste, BL, importateur" className={`${stkInput} w-full py-3 text-base`} />
+          </StkRecentes>
           <StkBtn type="button" onClick={() => setScan(true)}><ScanLine size={18} /></StkBtn>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

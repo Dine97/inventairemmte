@@ -23,7 +23,11 @@ function StkListLookup() {
     const l = list || stkParsePastedChassis(text);
     if (!l.length) { setErr("Collez au moins un numéro de châssis (un par ligne)."); return; }
     setBusy(true); setErr(""); setRows(null);
-    try { setRows(await stkCall("lookup", { chassis: l.slice(0, 5000) }, false, 90e3)); } catch (e) { setErr(stkErrText(e)); }
+    try {
+      const res = await stkCall("lookup", { chassis: l.slice(0, 5000) }, false, 90e3); setRows(res);
+      const tr = res.filter((x) => x.trouve).length;
+      stkRechLog("liste", l.slice(0, 400).join(" "), { kind: "liste", resume: `${tr} trouvé(s) · ${res.length - tr} inconnu(s)`, payload: { n: l.length, list: l.slice(0, 2500) } });
+    } catch (e) { setErr(stkErrText(e)); }
     setBusy(false);
   };
   const onFile = async (f) => {
@@ -57,7 +61,9 @@ function StkListLookup() {
     <StkPageHead title="Recherche par liste" sub="Collez une liste de châssis (par exemple une demande de la Douane) : l'outil donne pour chacun le parc, la situation, la date de dépôt et la dernière sortie. Les numéros incomplets (6 derniers caractères) sont acceptés." />
     <StkCard className="p-4 md:p-5 space-y-3">
       <div className="grid md:grid-cols-[1fr_260px] gap-3">
-        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={7} placeholder={"Un châssis par ligne\nJTDBR32E720123456\nVF1RFB00X51234567\n…"} className={`${stkInput} font-plex-mono`} data-testid="lookup-text" />
+        <StkRecentes ecran="liste" onPick={(r) => { const l = (r.payload && r.payload.list) || String(r.q).split(/\s+/).filter(Boolean); setText(l.join("\n")); run(l); }}>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={7} placeholder={"Un châssis par ligne\nJTDBR32E720123456\nVF1RFB00X51234567\n…"} className={`${stkInput} font-plex-mono w-full`} data-testid="lookup-text" />
+        </StkRecentes>
         <label className="rounded-2xl border-2 border-dashed border-[#1B4F8C]/30 bg-[#F4F8FC] hover:bg-[#EAF1FA] p-4 text-center cursor-pointer flex flex-col items-center justify-center"
           onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); onFile(e.dataTransfer.files && e.dataTransfer.files[0]); }}>
           <input type="file" className="hidden" accept=".xlsx,.xls,.xlsm,.ods,.csv,.txt" onChange={(e) => { onFile(e.target.files && e.target.files[0]); e.target.value = ""; }} />
