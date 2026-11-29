@@ -32,6 +32,13 @@ async function mmteContext(force) {
   mmteCtx = { at: Date.now(), csrf, comp };
   return mmteCtx;
 }
+// icône CVQ de MMTE : coche verte = vu à quai, croix rouge = non vu à quai
+function svgOuiNon(c) {
+  const g = c.querySelector("svg"); if (!g) return "";
+  const h = g.innerHTML;
+  if (/B91C1C|FECDD3|M8 8l8 8/i.test(h)) return "Non";
+  return "Oui";
+}
 async function mmteSearch(ch, retried) {
   const ctx = await mmteContext(retried);
   if (ctx.etat) return ctx;
@@ -60,7 +67,7 @@ async function mmteSearch(ch, retried) {
   [...row.cells].forEach((c, i) => {
     const k = hdr[i] || "";
     if (!k || /ACTIONS/i.test(k)) return;
-    liste[k] = clean(c.textContent) || (c.querySelector("svg") ? "Oui" : "");
+    liste[k] = clean(c.textContent) || svgOuiNon(c);
   });
   const f = row.querySelector("form");
   if (!f) return { etat: "trouve", liste, info: {}, historique: [], message: "Fiche détaillée non disponible." };
@@ -370,6 +377,42 @@ async function mmteCvqListe(id, type) {
   return { etat: "ok", type: t, total, rows };
 }
 
+// ---- 1.8 : tous les véhicules d'un manifeste (recherche par numéro dans la page Châssis), avec leur état CVQ ----
+async function mmteManifesteChassis(numero, retried) {
+  const ctx = await mmteContext(retried);
+  if (ctx.etat) return ctx;
+  const memo = JSON.parse(JSON.stringify(ctx.comp.serverMemo));
+  const c = { csrf: ctx.csrf, comp: { fingerprint: ctx.comp.fingerprint, serverMemo: memo } };
+  const post = async (upd) => {
+    const r = await get(MMTE + "/livewire/message/chassis-table", { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/html, application/xhtml+xml", "X-CSRF-TOKEN": c.csrf, "X-Livewire": "true" },
+      body: JSON.stringify({ fingerprint: c.comp.fingerprint, serverMemo: c.comp.serverMemo, updates: upd }) });
+    if (!r || !r.ok || !/json/.test(r.headers.get("content-type") || "")) return null;
+    const j = await r.json(); const sm = j.serverMemo || {};
+    c.comp.serverMemo = { ...c.comp.serverMemo, ...sm, data: { ...c.comp.serverMemo.data, ...(sm.data || {}) } };
+    return parse((j.effects && j.effects.html) || "");
+  };
+  let d = await post([{ type: "syncInput", payload: { id: "m1", name: "numeroAtp", value: numero } }]);
+  if (!d) { if (!retried) return mmteManifesteChassis(numero, true); return KO("MMTE n'a pas répondu à la recherche du manifeste."); }
+  const rows = [];
+  const grab = (x) => {
+    const trs = [...x.querySelectorAll("table tr")];
+    const head = trs.find((tr) => /CH[ÂA]SSIS/i.test(tr.textContent) && /MANIFESTE/i.test(tr.textContent));
+    const hdr = head ? [...head.cells].map((td) => clean(td.textContent).toUpperCase()) : [];
+    const ix = (re) => hdr.findIndex((h) => re.test(h));
+    const iM = ix(/MANIFESTE/), iB = ix(/BL/), iC = ix(/CH[ÂA]SSIS/), iE = ix(/ENREGISTREMENT/), iD = ix(/D[ÉE]P[ÔO]T/), iQ = ix(/CVQ/), iS = ix(/BESC/);
+    trs.filter((tr) => tr !== head && tr.cells.length > 5).forEach((tr) => {
+      const t = (i) => (i >= 0 && tr.cells[i] ? clean(tr.cells[i].textContent) : "");
+      if (t(iM) !== numero) return;
+      rows.push({ chassis: t(iC), bl: t(iB), enreg: t(iE), depot: t(iD), besc: t(iS), cvq: iQ >= 0 && tr.cells[iQ] ? (clean(tr.cells[iQ].textContent) || svgOuiNon(tr.cells[iQ])) : "" });
+    });
+  };
+  grab(d);
+  const total = docTotal(d) || rows.length;
+  const pages = Math.min(Math.ceil(total / 50), 80);
+  for (let p = 2; p <= pages; p++) { const x = await post([{ type: "callMethod", payload: { id: "p" + p, method: "gotoPage", params: [p, "page"] } }]); if (!x) break; grab(x); }
+  return { etat: "ok", numero, total, rows };
+}
+
 // ---- 1.7 : tableau de bord MMTE (chiffres) et liste des manifestes — lecture seule, page lue telle quelle ----
 async function mmteDashboard() {
   const r = await get(MMTE + "/roulant/dashboard");
@@ -451,5 +494,5 @@ async function siteLogin(site, user, pass) {
 // Vérification de connexion (assistant d'installation) : la page de recherche s'ouvre-t-elle avec la session ?
 async function mmteStatus() { const c = await mmteContext(true); return c.etat ? c : { etat: "connecte" }; }
 async function guceStatus() { const c = await guceContext(true); return c.etat ? c : { etat: "connecte" }; }
-self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages, mmteCvqManifestes, mmteCvqListe, siteLogin, mmteDashboard, mmteManifestes };
+self.BCL = { mmteSearch, guceSearch, mmteStatus, guceStatus, mmteRegistres, mmteRegistreTotaux, mmteRegistrePages, mmteCvqManifestes, mmteCvqListe, siteLogin, mmteDashboard, mmteManifestes, mmteManifesteChassis };
 })();

@@ -482,7 +482,8 @@ function StkPtu({ ptuId: fixed }) {
   const ptus = d ? d.ptus : [];
   // du plus récent au plus ancien (date d'enregistrement du manifeste, puis numéro)
   const man = d ? d.manifestes.filter((m) => !ptu || m.ptu_id === Number(ptu)).sort((a, b) => String(b.date_arrivee || "").localeCompare(String(a.date_arrivee || "")) || String(b.numero).localeCompare(String(a.numero))) : [];
-  const sum = man.reduce((a, m) => ({ n: a.n + m.manifestes, p: a.p + m.en_parc, e: a.e + m.enleves, r: a.r + m.au_ptu }), { n: 0, p: 0, e: 0, r: 0 });
+  const sum = man.reduce((a, m) => ({ n: a.n + (m.manifeste_mmte != null ? m.manifeste_mmte : m.manifestes), v: a.v + (m.vus_a_quai != null ? m.vus_a_quai : m.manifestes), x: a.x + (m.ecart || 0), p: a.p + m.en_parc, e: a.e + m.enleves, r: a.r + m.au_ptu }), { n: 0, v: 0, x: 0, p: 0, e: 0, r: 0 });
+  const [liste, setListe] = useState(null); // 6.29 : liste VAQ ou Écart (tous les manifestes affichés)
   const showLate = async () => {
     try { const r = await stkCall("ptu_vehicules", { ptu_id: ptu || null }); setLate(r.filter((x) => x.devenir === "au_ptu" && x.jours > X.ptuDelai).filter((x) => !ptu || true)); }
     catch (e) { setErr(stkErrText(e)); }
@@ -502,8 +503,10 @@ function StkPtu({ ptuId: fixed }) {
     {!d ? <StkLoading /> : <>
       {!fixed && ptus.length > 1 && <StkTabs tabs={[{ key: "", label: "Tous les PTU" }, ...ptus.map((p) => ({ key: String(p.id), label: p.name, count: (C.dashAll.find((x) => x.parc_id === p.id) || {}).presents != null ? +(C.dashAll.find((x) => x.parc_id === p.id) || {}).presents : null }))]} value={String(ptu)} onChange={setPtu} />}
       {!ptus.length && <StkMsg tone="warn">Aucun parc n'est déclaré comme PTU. Un administrateur peut le faire dans la carte d'identité du parc (Type : parc tampon unique).</StkMsg>}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         <StkKpi label="Véhicules manifestés" value={sum.n} />
+        <StkKpi label="VAQ (vus à quai)" value={sum.v} tone="violet" onClick={() => setListe({ kind: "vaq" })} />
+        <StkKpi label="Écart" value={sum.x} tone={sum.x ? "red" : "slate"} onClick={() => setListe({ kind: "ecart" })} />
         <StkKpi label="Partis en parc" value={sum.p} tone="green" />
         <StkKpi label="Enlèvement direct" value={sum.e} tone="slate" />
         <StkKpi label="Encore au PTU" value={sum.r} tone="amber" sub={`alerte au-delà de ${X.ptuDelai} j`} onClick={showLate} />
@@ -516,8 +519,8 @@ function StkPtu({ ptuId: fixed }) {
           { key: "date_arrivee", label: "Enregistré le", render: (r) => stkFmt(r.date_arrivee) },
           ...(ptu ? [] : [{ key: "ptu", label: "PTU", render: (r) => <span className="whitespace-nowrap">{r.ptu}</span> }]),
           { key: "manifestes", label: "Manifestés", sort: (r) => (r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes), render: (r) => <span className="font-plex-mono">{r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes}</span> },
-          { key: "vus_a_quai", label: "VAQ", sort: (r) => (r.vus_a_quai == null ? -1 : r.vus_a_quai), render: (r) => <span className="font-plex-mono font-bold text-[#3C3489]" title="Vus à quai (CVQ MMTE)">{r.vus_a_quai != null ? r.vus_a_quai : "—"}</span> },
-          { key: "ecart", label: "Écart", sort: (r) => (r.ecart == null ? -1 : r.ecart), render: (r) => <span className={`font-plex-mono ${r.ecart ? "text-rose-700 font-bold" : "text-slate-400"}`} title="Manifestés − vus à quai (CVQ MMTE)">{r.ecart != null ? r.ecart : "—"}</span> },
+          { key: "vus_a_quai", label: "VAQ", sort: (r) => (r.vus_a_quai == null ? -1 : r.vus_a_quai), render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setOpen({ ...r, vue: "vaq" }); }} className="font-plex-mono font-bold text-[#3C3489] underline decoration-dotted" title="Voir les véhicules vus à quai">{r.vus_a_quai != null ? r.vus_a_quai : r.manifestes}</button> },
+          { key: "ecart", label: "Écart", sort: (r) => (r.ecart == null ? -1 : r.ecart), render: (r) => r.ecart ? <button type="button" onClick={(e) => { e.stopPropagation(); setOpen({ ...r, vue: "ecart" }); }} className="font-plex-mono text-rose-700 font-bold underline decoration-dotted" title="Voir les véhicules manifestés non vus à quai">{r.ecart}</button> : <span className="font-plex-mono text-slate-400">{r.ecart != null ? 0 : "—"}</span> },
           { key: "en_parc", label: "En parc", render: (r) => <span className="font-plex-mono text-emerald-700">{r.en_parc}</span> },
           { key: "enleves", label: "Enlevés", render: (r) => <span className="font-plex-mono text-sky-700">{r.enleves}</span> },
           { key: "au_ptu", label: "Encore au PTU", render: (r) => <span className={`font-plex-mono font-bold ${r.au_ptu && r.au_ptu_depuis_max > X.ptuDelai ? "text-rose-700" : r.au_ptu ? "text-amber-700" : "text-slate-400"}`}>{r.au_ptu}{r.au_ptu && r.au_ptu_depuis_max > X.ptuDelai ? ` (jusqu'à ${r.au_ptu_depuis_max} j)` : ""}</span> }
@@ -525,6 +528,7 @@ function StkPtu({ ptuId: fixed }) {
       </StkCard>
     </>}
     {open && <StkPtuManifestModal m={open} onClose={() => setOpen(null)} onChanged={() => { setOpen(null); after(); }} />}
+    {liste && <StkPtuListeModal kind={liste.kind} ptuId={ptu || fixed} n={liste.kind === "vaq" ? sum.v : sum.x} onClose={() => setListe(null)} />}
     {late && <StkModal wide title={`Véhicules au PTU depuis plus de ${X.ptuDelai} jours`} onClose={() => setLate(null)}>
       <StkPtuVehList rows={late} name={`Au_PTU_plus_${X.ptuDelai}j`} />
     </StkModal>}
@@ -558,6 +562,7 @@ function StkPtuManifestModal({ m, onClose, onChanged }) {
   const C = React.useContext(StkCtx);
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
+  const [vue, setVue] = useState(m.vue === "ecart" ? "ecart" : "vaq");
   useEffect(() => { stkCall("ptu_vehicules", { manifeste_id: m.id }).then(setRows).catch((e) => setErr(stkErrText(e))); }, []);
   const cancel = async () => {
     const reason = window.prompt(`Annuler le manifeste ${m.numero} ? Ses ${m.manifestes} véhicule(s) seront retirés du stock du PTU.\n\nMotif :`);
@@ -568,8 +573,48 @@ function StkPtuManifestModal({ m, onClose, onChanged }) {
     <div className="space-y-3">
       <div className="text-sm text-slate-600">Navire <b>{m.navire || "—"}</b> · arrivée le <b>{stkFmt(m.date_arrivee)}</b> · {m.manifestes} véhicule(s){m.file_name ? ` · fichier ${m.file_name}` : ""} · importé par {m.created_by} le {stkFmtTs(m.created_at)}</div>
       {err && <StkMsg tone="err">{err}</StkMsg>}
-      {!rows ? <StkLoading /> : <StkPtuVehList rows={rows} name={`Manifeste_${m.numero}`} />}
+      {m.source === "cvq" && <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="ptu-man-vues">
+        <span className="text-slate-600">MMTE : <b>{m.manifeste_mmte != null ? m.manifeste_mmte : "—"}</b> manifestés</span>
+        {[["vaq", `VAQ (${m.vus_a_quai != null ? m.vus_a_quai : m.manifestes})`], ["ecart", `Écart (${m.ecart || 0})`]].map(([k, l]) => <button key={k} type="button" onClick={() => setVue(k)} className={`px-3 py-1.5 rounded-lg font-bold border-2 ${vue === k ? (k === "ecart" ? "bg-rose-700 text-white border-rose-700" : "bg-[#3C3489] text-white border-[#3C3489]") : "bg-white text-slate-600 border-slate-200"}`}>{l}</button>)}
+      </div>}
+      {vue === "ecart" ? <StkPtuEcarts manifesteId={m.id} n={m.ecart || 0} name={`Ecart_${m.numero}`} /> : !rows ? <StkLoading /> : <StkPtuVehList rows={rows} name={`VAQ_${m.numero}`} />}
     </div>
+  </StkModal>;
+}
+
+// 6.29 : véhicules en écart (manifestés dans MMTE, sans coche CVQ) et listes VAQ / Écart de tous les manifestes
+function StkPtuEcarts({ manifesteId, ptuId, n, name }) {
+  const { openVehicle } = React.useContext(StkCtx);
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => { stkCall("ptu_ecarts", { manifeste_id: manifesteId, ptu_id: ptuId }).then(setRows).catch((e) => setErr(stkErrText(e))); }, [manifesteId, ptuId]);
+  if (err) return <StkMsg tone="err">{err}</StkMsg>;
+  if (!rows) return <StkLoading />;
+  const list = stkFilterRows(rows, q);
+  const cols = [{ h: "Châssis", k: "chassis", w: 22 }, { h: "Manifeste", k: "numero_manifeste" }, { h: "Navire", k: "navire", w: 20 }, { h: "PTU", k: "ptu", w: 18 }, { h: "BL", k: "bl" }, { h: "BESC", k: "besc" }, { h: "Enregistré le", k: "enreg" }, { h: "Dans nos stocks", x: (r) => (r.parc ? "Présent · " + r.parc : r.vehicle_id ? "Connu, sans séjour en cours" : "Inconnu"), w: 26 }];
+  const exp = (k) => { const meta = [`Véhicules manifestés dans MMTE non vus à quai · édité le ${stkFmt(stkToday())}`]; if (k === "x") stkExportXlsx(name, name.replace(/_/g, " "), meta, cols, list); else stkPrintPdf(name.replace(/_/g, " "), meta, cols, list, true); };
+  return <div className="space-y-3" data-testid="ptu-ecarts">
+    {!rows.length && n > 0 ? <StkMsg tone="info">Écart de {n} véhicule(s) selon MMTE : la liste des châssis sera lue à la prochaine synchronisation (extension 1.8 ou plus).</StkMsg> : <>
+      <div className="text-xs text-slate-500">Véhicules manifestés dans MMTE sans coche « vu à quai » (CVQ), lus dans la page Châssis de MMTE.</div>
+      <div className="flex flex-wrap gap-2"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer : châssis, BL..." className={`${stkInput} flex-1 min-w-[180px]`} /><StkExportBar disabled={!list.length} onXlsx={() => exp("x")} onPdf={() => exp("p")} /></div>
+      <StkTable rows={list} rowKey={(r) => r.manifeste_id + "-" + r.chassis} onRow={(r) => r.vehicle_id && openVehicle({ id: r.vehicle_id })} empty="Aucun véhicule en écart." columns={[
+        { key: "chassis", label: "Châssis", render: (r) => <span className="font-plex-mono font-bold text-[#0B1F38] whitespace-nowrap">{r.chassis}</span> },
+        ...(manifesteId ? [] : [{ key: "numero_manifeste", label: "Manifeste", render: (r) => <span className="font-plex-mono whitespace-nowrap">{r.numero_manifeste}</span> }, { key: "navire", label: "Navire" }]),
+        { key: "bl", label: "BL", render: (r) => r.bl || "—" },
+        { key: "besc", label: "BESC", render: (r) => r.besc || "—" },
+        { key: "enreg", label: "Enregistré le", render: (r) => r.enreg || "—" },
+        { key: "parc", label: "Dans nos stocks", render: (r) => r.parc ? <StkBadge tone="bg-emerald-50 text-emerald-800 border-emerald-200">Présent · {r.parc}</StkBadge> : r.vehicle_id ? <StkBadge tone="bg-slate-100 text-slate-600 border-slate-300">Connu, sans séjour en cours</StkBadge> : <StkBadge tone="bg-rose-50 text-rose-800 border-rose-200">Inconnu</StkBadge> },
+      ]} />
+    </>}
+  </div>;
+}
+function StkPtuListeModal({ kind, ptuId, n, onClose }) {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { if (kind === "vaq") stkCall("ptu_vehicules", { ptu_id: ptuId || null }).then(setRows).catch((e) => setErr(stkErrText(e))); }, [kind, ptuId]);
+  return <StkModal wide title={kind === "vaq" ? `Véhicules vus à quai (${n})` : `Écart : véhicules manifestés non vus à quai (${n})`} onClose={onClose} footer={<StkBtn small kind="primary" onClick={onClose}>Fermer</StkBtn>}>
+    {kind === "ecart" ? <StkPtuEcarts ptuId={ptuId || null} n={n} name="Ecarts_PTU" /> : err ? <StkMsg tone="err">{err}</StkMsg> : !rows ? <StkLoading /> : <StkPtuVehList rows={rows} name="VAQ_PTU" />}
   </StkModal>;
 }
 

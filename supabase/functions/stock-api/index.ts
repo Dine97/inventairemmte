@@ -320,7 +320,12 @@ async function ptuCvqRun(items: any[], by: { uid: string; name: string }, initia
       enleves: (Array.isArray(m.enleves) ? m.enleves : []).slice(0, 6000).map((c: unknown) => cut(c, 60)),
       by_uid: by.uid, by_name: by.name,
     };
-    try { out.push({ numero: payload.numero, ...(must(await sb.rpc("stock_ptu_cvq", { p: payload })) as any) }); }
+    try {
+      const res = must(await sb.rpc("stock_ptu_cvq", { p: payload })) as any;
+      // 6.29 : écart = véhicules manifestés sans coche CVQ (lus dans la page Châssis de MMTE)
+      if (Array.isArray(m.ecarts) && res && res.manifeste_id) await sb.rpc("stock_ptu_ecarts_save", { p_manifeste: res.manifeste_id, p_ecarts: m.ecarts.slice(0, 3000).map((e: any) => ({ chassis: cutS(e && e.chassis, 40), bl: cutS(e && e.bl, 40), besc: cutS(e && e.besc, 30), enreg: cutS(e && e.enreg, 40), depot: cutS(e && e.depot, 40) })) });
+      out.push({ numero: payload.numero, ...res });
+    }
     catch (e) { out.push({ numero: payload.numero, erreur: String((e as any)?.message || e).slice(0, 120) }); }
   }
   return out;
@@ -448,7 +453,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     return r;
   },
   async ptu_cvq_state() {
-    return must(await sb.from("ptu_manifestes").select("id,ptu_id,numero,navire,date_arrivee,nb,source,mmte_id,mmte_totaux,cvq_at").eq("source", "cvq").is("cancelled_at", null).order("date_arrivee", { ascending: false }).limit(2000));
+    return must(await sb.from("ptu_manifestes").select("id,ptu_id,numero,navire,date_arrivee,nb,source,mmte_id,mmte_totaux,cvq_at,ecarts").eq("source", "cvq").is("cancelled_at", null).order("date_arrivee", { ascending: false }).limit(2000));
   },
   async me(_p, who) { return who; },
 
@@ -1282,6 +1287,9 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
       sb.rpc("stock_ptu_manifestes", { p_ptu: null }),
     ]);
     return { ptus: must(ptus), manifestes: must(man), today: today() };
+  },
+  async ptu_ecarts(p) {
+    return must(await sb.rpc("stock_ptu_ecarts", { p_manifeste: p.manifeste_id ? Number(p.manifeste_id) : null, p_ptu: p.ptu_id ? Number(p.ptu_id) : null }));
   },
   async ptu_vehicules(p) {
     return must(await sb.rpc("stock_ptu_vehicules", { p_manifeste: p.manifeste_id ? Number(p.manifeste_id) : null, p_ptu: p.ptu_id ? Number(p.ptu_id) : null }));

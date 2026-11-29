@@ -26,10 +26,11 @@ async function stkPtuCvqSync({ ptus, jours, onStep }) {
         const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero);
         const t = (prev && prev.mmte_totaux) || {};
         const needCvq = !prev || t.vq !== m.vq, needDem = m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl = m.enleves > 0 && (!prev || t.enleves !== m.enleves);
-        if (needCvq || needDem || needEnl) todo.push({ p, m, prev, needCvq, needDem, needEnl });
+        const needEcart = m.ecart > 0 && (!prev || !Array.isArray(prev.ecarts) || t.ecart !== m.ecart || t.nb !== m.nb);
+        if (needCvq || needDem || needEnl || needEcart) todo.push({ p, m, prev, needCvq, needDem, needEnl, needEcart });
       });
     }
-    todo.sort((a, b) => a.m.date.localeCompare(b.m.date));
+    todo.sort((a, b) => b.m.date.localeCompare(a.m.date)); // les plus récents d'abord
     Object.assign(STK_CVQ, { total: todo.length, msg: todo.length ? "" : "Rien de nouveau dans le CVQ." }); stkCvqNotify();
     for (const x of todo) {
       const { p, m } = x;
@@ -37,12 +38,14 @@ async function stkPtuCvqSync({ ptus, jours, onStep }) {
       const cvq = x.needCvq ? (await mm("mmteCvqListe", [m.mmte_id, "cvq"])).rows.map((r) => ({ chassis: r.CHASSIS, besc: r.BESC || "", description: r.DESCRIPTION || "", poids: r.POIDS || "", date: stkDmyIso(r["Date opération CVQ"]) })) : [];
       const dem = x.needDem ? (await mm("mmteCvqListe", [m.mmte_id, "demandes"])).rows.map((r) => r.CHASSIS) : [];
       const enl = x.needEnl ? (await mm("mmteCvqListe", [m.mmte_id, "removed"])).rows.map((r) => r.CHASSIS) : [];
+      let ecarts = m.ecart === 0 ? [] : null;
+      if (x.needEcart && !stkVerLt(stkBcrVersion() || "0", "1.8.0")) { try { const e = await mm("mmteManifesteChassis", [m.numero], 300000); ecarts = e.rows.filter((r) => r.cvq === "Non").map((r) => ({ chassis: r.chassis, bl: r.bl, besc: r.besc, enreg: r.enreg, depot: r.depot })); } catch (e) { ecarts = null; } }
       // paquets de 400 véhicules ; les demandes, enlèvements et totaux partent avec le dernier (un manifeste interrompu sera relu)
       const parts = []; for (let i = 0; i < cvq.length; i += 400) parts.push(cvq.slice(i, i + 400)); if (!parts.length) parts.push([]);
       for (let i = 0; i < parts.length; i++) {
         const lastPart = i === parts.length - 1;
         const res = await stkCall("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: !x.prev,
-          totaux: lastPart ? { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves } : null, cvq: parts[i], demandes: lastPart ? dem : [], enleves: lastPart ? enl : [] }] });
+          totaux: lastPart ? { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves } : null, cvq: parts[i], demandes: lastPart ? dem : [], enleves: lastPart ? enl : [], ...(lastPart && ecarts ? { ecarts } : {}) }] });
         const r0 = (res || [])[0] || {};
         if (r0.erreur) throw new Error(`Manifeste ${m.numero} : ${r0.erreur}`);
         STK_CVQ.res.entrees += r0.entrees || 0; STK_CVQ.res.demandes += r0.demandes || 0; STK_CVQ.res.enleves += r0.enleves || 0;

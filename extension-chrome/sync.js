@@ -49,8 +49,9 @@ async function syncCvq(start, log, sum) {
     if (r.etat !== "ok") { log(`CVQ ${p.name} : ${r.message || r.etat}`); continue; }
     const todo = (r.manifestes || []).filter((m) => m.date >= cut && m.mmte_id && m.vq > 0).map((m) => {
       const prev = state.find((s) => s.ptu_id === p.id && s.numero === m.numero); const t = (prev && prev.mmte_totaux) || {};
-      return { m, prev, needCvq: !prev || t.vq !== m.vq, needDem: m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl: m.enleves > 0 && (!prev || t.enleves !== m.enleves) };
-    }).filter((x) => x.needCvq || x.needDem || x.needEnl).sort((a, b) => a.m.date.localeCompare(b.m.date));
+      return { m, prev, needCvq: !prev || t.vq !== m.vq, needDem: m.demandes > 0 && (!prev || t.demandes !== m.demandes), needEnl: m.enleves > 0 && (!prev || t.enleves !== m.enleves),
+        needEcart: m.ecart > 0 && (!prev || !Array.isArray(prev.ecarts) || t.ecart !== m.ecart || t.nb !== m.nb) };
+    }).filter((x) => x.needCvq || x.needDem || x.needEnl || x.needEcart).sort((a, b) => b.m.date.localeCompare(a.m.date));
     for (const x of todo) {
       const m = x.m;
       syncRunning.step = `CVQ ${p.name} · ${m.numero}`;
@@ -58,11 +59,15 @@ async function syncCvq(start, log, sum) {
       const cvq = x.needCvq ? (await L("cvq")).map((r) => ({ chassis: r.CHASSIS, besc: r.BESC || "", description: r.DESCRIPTION || "", poids: r.POIDS || "", date: ddmmIso(r["Date opération CVQ"]) })) : [];
       const dem = x.needDem ? (await L("demandes")).map((r) => r.CHASSIS) : [];
       const enl = x.needEnl ? (await L("removed")).map((r) => r.CHASSIS) : [];
+      // écart : véhicules manifestés sans coche CVQ (recherche du manifeste dans la page Châssis)
+      let ecarts = null;
+      if (x.needEcart) { const e = await off("mmteManifesteChassis", [m.numero], 300000); if (e.etat === "ok") ecarts = e.rows.filter((r) => r.cvq === "Non").map((r) => ({ chassis: r.chassis, bl: r.bl, besc: r.besc, enreg: r.enreg, depot: r.depot })); else log(`Écart ${m.numero} : ${e.message || e.etat}`); }
+      else if (m.ecart === 0) ecarts = [];
       const parts = []; for (let i = 0; i < cvq.length; i += 400) parts.push(cvq.slice(i, i + 400)); if (!parts.length) parts.push([]);
       for (let i = 0; i < parts.length; i++) {
         const last = i === parts.length - 1;
         const res = await syncApi("ptu_cvq_save", { items: [{ ptu_id: p.id, numero: m.numero, navire: m.navire, date: m.date, mmte_id: m.mmte_id, initial: !x.prev,
-          totaux: last ? { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves } : null, cvq: parts[i], demandes: last ? dem : [], enleves: last ? enl : [] }] });
+          totaux: last ? { nb: m.nb, vq: m.vq, ecart: m.ecart, besc: m.besc, demandes: m.demandes, enleves: m.enleves } : null, cvq: parts[i], demandes: last ? dem : [], enleves: last ? enl : [], ...(last && ecarts ? { ecarts } : {}) }] });
         const r0 = (res || [])[0] || {};
         if (r0.erreur) throw new Error(`CVQ ${m.numero} : ${r0.erreur}`);
         sum.cvq.entrees += r0.entrees || 0; sum.cvq.demandes += r0.demandes || 0; sum.cvq.enleves += r0.enleves || 0;
