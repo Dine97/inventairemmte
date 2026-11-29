@@ -1,4 +1,6 @@
-﻿# Connecte le VPN Cisco s'il ne l'est pas (identifiant, mot de passe, puis acceptation du message d'accueil).
+﻿# Connecte le VPN Cisco s'il ne l'est pas. Questions de vpncli (Cisco Secure Client 5.1, en français) relevées le 29/11/2026 :
+# « Groupe : [COLLABORATEUR_BC_PROFIL] », « Username = [vpn.nloka] », « Mot de passe : », puis la bannière « accept? [y/n]: »,
+# et l'état « state: Connecté » / « state: Déconnecté ».
 # Ne garde jamais la main sur le client Cisco : chaque commande est arrêtée au bout d'un délai, et l'interface Cisco est toujours relancée.
 param([switch]$Afficher)
 $dir = Join-Path $env:LOCALAPPDATA "BeninControlSynchro"
@@ -25,7 +27,7 @@ function Chemin-Interface {
 
 Arreter-Cli   # une commande restée bloquée d'un passage précédent
 $etat = Lancer-Cli "state" "" 20000
-if ($etat -match "state: Connected") { if ($Afficher) { Write-Host "   VPN déjà connecté." }; exit 0 }
+if ($etat -match "(state|[ée]tat)\s*:\s*(Connected|Connect[ée])") { if ($Afficher) { Write-Host "   VPN déjà connecté." }; exit 0 }
 
 $ui = Get-Process -Name "csc_ui", "vpnui" -ErrorAction SilentlyContinue
 $uiPath = ($ui | Select-Object -First 1).Path
@@ -41,8 +43,8 @@ try {
   $lignes += @($c.user, $pw, "y", "exit")
   $out = Lancer-Cli "-s" (($lignes -join "`r`n") + "`r`n") 90000
   $pw = $null
-  Start-Sleep -Seconds 3
-  $ok = (Lancer-Cli "state" "" 20000) -match "state: Connected"
+  # la connexion prend 20 à 40 s (vérifications et mises à jour Cisco) : l'état est relu jusqu'à 90 s
+  for ($i = 0; $i -lt 18 -and -not $ok; $i++) { Start-Sleep -Seconds 5; $ok = (Lancer-Cli "state" "" 20000) -match "(state|[ée]tat)\s*:\s*(Connected|Connect[ée])" }
 }
 finally {
   Arreter-Cli
