@@ -301,7 +301,7 @@ async function offJob(fn, args, t) {
 const FN_DELAI = { mmteCvqManifestes: 1200000, mmteManifesteChassis: 900000, mmteCvqListe: 900000, mmteRegistrePages: 600000, mmteChassisPages: 600000, mmteManifestes: 600000 };
 async function runFn(fn, args) {
   await loadMode();
-  const job = queues.mmte.then(async () => {
+  const work = async () => {
     let r = null;
     if (mode.mmte === "direct") {
       try { r = await offJob(fn, args, FN_DELAI[fn] || LONG); }
@@ -319,7 +319,10 @@ async function runFn(fn, args) {
       if (!isNC(u) && mode.mmte !== "onglet") { mode.mmte = "onglet"; saveMode(); }
       return u;
     } catch (e) { return { etat: "erreur", message: String((e && e.message) || e).slice(0, 200) }; }
-  });
+  };
+  // 1.9.3 : en lecture directe, chaque demande part tout de suite (la lecture d'un manifeste n'attend plus la fin de la lecture du CVQ)
+  if (mode.mmte === "direct") return work();
+  const job = queues.mmte.then(work);
   queues.mmte = job.catch(() => {});
   return job;
 }

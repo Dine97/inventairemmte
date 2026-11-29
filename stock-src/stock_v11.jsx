@@ -573,7 +573,7 @@ function StkPtuManifestModal({ m, onClose, onChanged }) {
   useEffect(() => { setRows(null); stkCall("ptu_vehicules", { manifeste_id: m.id }).then(setRows).catch((e) => setErr(stkErrText(e))); }, [k]);
   const lire = async () => {
     setErr(""); setLec("Préparation…");
-    try { await stkPtuCvqOne(m.id, setLec); setLec(""); setK((x) => x + 1); onChanged && onChanged(true); C.toast(`Manifeste ${m.numero} lu dans MMTE`); }
+    try { await stkPtuCvqOne(m.id, setLec, () => { setK((x) => x + 1); onChanged && onChanged(true); }); setLec(""); setK((x) => x + 1); onChanged && onChanged(true); C.toast(`Manifeste ${m.numero} lu dans MMTE`); }
     catch (e) { setLec(""); setErr(String(e.message || e)); }
   };
   const vq = m.vus_a_quai != null ? m.vus_a_quai : m.manifestes;
