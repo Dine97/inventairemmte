@@ -8,7 +8,7 @@ même si personne n'a ouvert l'application, et que les fiches soient disponibles
 2. Double-cliquez sur « 1-INSTALLER (double-cliquer).cmd » et répondez aux questions :
    - adresse du VPN (proposée automatiquement si le client Cisco la connaît), groupe s'il y en a un,
    - identifiant et mot de passe du VPN : chiffrés par Windows, lisibles seulement par votre compte sur ce PC.
-   Le script crée deux tâches planifiées (« BC Synchro - VPN » et « BC Synchro - Chrome »), règle l'alimentation
+   Le script crée deux tâches planifiées : « BC Synchro - VPN » (4 h 40, 4 h 55, 13 h 40, 13 h 55, seulement si le VPN n'est pas connecté) et « BC Synchro - Chrome », règle l'alimentation
    (pas de veille sur secteur, écran rabattu sans effet, réveil autorisé) et teste la connexion VPN.
 3. Dans Chrome : Paramètres > Système > activez « Continuer à exécuter les applications en arrière-plan ».
 4. Dans l'application : écran « Synchronisation MMTE / GUCE » > « Faire de ce poste le poste synchroniseur »,

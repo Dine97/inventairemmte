@@ -23,11 +23,11 @@ $p = Read-Host "   Mot de passe VPN" -AsSecureString
 Write-Host "2/4  Tâches planifiées" -ForegroundColor Cyan
 $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $chrome) { $chrome = Read-Host "   Chemin complet de chrome.exe" }
-$set = New-ScheduledTaskSettingsSet -WakeToRun -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+$set = New-ScheduledTaskSettingsSet -WakeToRun -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
 $vpnAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$dir\vpn-connexion.ps1`""
-$tRep = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date.AddMinutes(5)) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
-Register-ScheduledTask -TaskName "BC Synchro - VPN" -Description "Connecte le VPN Cisco avant les synchronisations MMTE (et le reconnecte toutes les 15 min)" -Action $vpnAction `
-  -Trigger @((New-ScheduledTaskTrigger -Daily -At "04:45"), (New-ScheduledTaskTrigger -Daily -At "13:45"), $tRep) -Settings $set -Force | Out-Null
+# uniquement avant les synchronisations (et un second essai 15 min après) : jamais pendant que vous utilisez le VPN vous-même
+Register-ScheduledTask -TaskName "BC Synchro - VPN" -Description "Connecte le VPN Cisco avant les synchronisations MMTE de 5 h et 14 h" -Action $vpnAction `
+  -Trigger @((New-ScheduledTaskTrigger -Daily -At "04:40"), (New-ScheduledTaskTrigger -Daily -At "04:55"), (New-ScheduledTaskTrigger -Daily -At "13:40"), (New-ScheduledTaskTrigger -Daily -At "13:55")) -Settings $set -Force | Out-Null
 $chromeAction = New-ScheduledTaskAction -Execute $chrome -Argument "--no-startup-window"
 try {
   Register-ScheduledTask -TaskName "BC Synchro - Chrome" -Description "Lance Chrome (sans fenêtre) pour l'extension de synchronisation MMTE / GUCE" -Action $chromeAction `
@@ -39,7 +39,7 @@ try {
   $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Startup")) "Chrome (synchro MMTE).lnk"))
   $lnk.TargetPath = $chrome; $lnk.Arguments = "--no-startup-window"; $lnk.Save()
 }
-Write-Host "   « BC Synchro - VPN » (4 h 45, 13 h 45, puis toutes les 15 min) et « BC Synchro - Chrome » (4 h 50, 13 h 50, à l'ouverture de session)"
+Write-Host "   « BC Synchro - VPN » (4 h 40 et 4 h 55, 13 h 40 et 13 h 55, seulement si le VPN n'est pas déjà connecté) et « BC Synchro - Chrome » (4 h 50, 13 h 50, à l'ouverture de session)"
 
 Write-Host "3/4  Alimentation" -ForegroundColor Cyan
 $r = Read-Host "   Sur secteur : ne jamais mettre en veille et ne rien faire quand on rabat l'écran ? (O/N)"
