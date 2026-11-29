@@ -48,7 +48,17 @@ try {
 }
 finally {
   Arreter-Cli
-  if ($uiPath) { Start-Process $uiPath -ErrorAction SilentlyContinue }   # l'interface Cisco est toujours relancée
+  # l'interface Cisco est toujours relancée, une fois la commande Cisco complètement fermée (sinon elle se referme aussitôt)
+  for ($i = 0; $i -lt 10 -and (Get-Process -Name "vpncli" -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
+  Start-Sleep -Seconds 3
+  if ($uiPath) {
+    for ($essai = 0; $essai -lt 3 -and -not (Get-Process -Name "csc_ui", "vpnui" -ErrorAction SilentlyContinue); $essai++) {
+      if ($essai -eq 0) { Start-Process -FilePath $uiPath -WorkingDirectory (Split-Path $uiPath) -ErrorAction SilentlyContinue }
+      else { Start-Process -FilePath "explorer.exe" -ArgumentList "`"$uiPath`"" -ErrorAction SilentlyContinue }   # lancé comme depuis le menu Démarrer
+      Start-Sleep -Seconds 5
+    }
+    if (-not (Get-Process -Name "csc_ui", "vpnui" -ErrorAction SilentlyContinue)) { Journal "Interface Cisco non relancée : ouvrez Cisco Secure Client depuis le menu Démarrer (le VPN fonctionne sans elle)." }
+  }
 }
 if ($ok) { Journal "VPN connecté." }
 else { Journal ("Échec de la connexion VPN : " + ((($out -split "`n") | Where-Object { $_ -match '\S' -and $_ -notmatch 'assword' } | Select-Object -Last 4) -join ' | ')); exit 1 }

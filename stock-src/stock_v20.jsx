@@ -103,7 +103,7 @@ function StkSyncScreen() {
   useEffect(() => { load(); loadExt(); const t = setInterval(() => { load(); loadExt(); }, 20000); return () => clearInterval(t); }, [ok16]);
   const designer = async () => {
     setBusy("designer");
-    try { const k = await stkCall("sync_key_create", { poste: `PC de ${C.user ? C.user.name : "l'administrateur"}` }); await stkBcrCall("sync_config", { key: k.key }, 10000); toast && toast("Ce poste est le poste synchroniseur"); await loadExt(); await load(); }
+    try { const k = await stkCall("sync_key_create", { poste: `PC de ${C.userName || "l'administrateur"}` }); await stkBcrCall("sync_config", { key: k.key }, 10000); toast && toast("Ce poste est le poste synchroniseur"); await loadExt(); await load(); }
     catch (e) { alert(stkErrText(e)); }
     setBusy("");
   };
@@ -133,7 +133,10 @@ function StkSyncScreen() {
       <StkCard className="p-4 space-y-2">
         <div className="font-bold text-[#0B1F38]">Poste synchroniseur</div>
         {d.keys.length ? d.keys.map((k) => <div key={k.id} className="text-sm">{k.poste} · désigné par {k.created_by} le {stkFmt(String(k.created_at).slice(0, 10))} · <span className={k.last_seen && Date.now() - Date.parse(k.last_seen) < 15 * 60e3 ? "text-emerald-700 font-bold" : "text-amber-700 font-bold"}>{k.last_seen ? `vu ${stkSyncWhen(k.last_seen)}` : "jamais vu"}</span></div>) : <div className="text-sm text-amber-800">Aucun poste synchroniseur désigné.</div>}
-        {!ver ? <StkMsg tone="info">Sur ce poste : l'extension « Recherche MMTE et GUCE » n'est pas installée (voir l'écran Recherche MMTE / GUCE).</StkMsg> : !ok16 ? <StkMsg tone="warn">Sur ce poste : extension {ver} — installez la version 1.6 pour la synchronisation automatique.</StkMsg> :
+        {!ok16 ? <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 space-y-2" data-testid="sync-ext-requise">
+            <div className="text-sm font-bold text-amber-900">{ver ? `L'extension de ce poste est en version ${ver} : il faut la version ${STK_EXT_LATEST} pour que ce poste devienne le poste synchroniseur.` : "L'extension « Recherche MMTE et GUCE » n'est pas détectée sur ce poste : elle est nécessaire pour qu'il devienne le poste synchroniseur."}</div>
+            <ol className="text-sm text-amber-900 list-decimal pl-5 space-y-0.5"><li><a className="underline font-bold" href={STK_EXT_ZIP} download>Télécharger l'extension {STK_EXT_LATEST}</a> et la décompresser (à la place de l'ancien dossier).</li><li>Dans Chrome, ouvrir <b>chrome://extensions</b> et cliquer sur <b>Actualiser</b> (flèche ronde) sous « Bénin Control — Recherche MMTE et GUCE ».</li><li>Revenir ici et actualiser la page : le bouton « Faire de ce poste le poste synchroniseur » apparaît.</li></ol>
+          </div> :
           <div className="rounded-xl border border-[#C9C3F0] bg-[#FBFAFF] p-3 space-y-2" data-testid="sync-poste">
             <div className="text-sm">{ext && ext.designated ? <b className="text-emerald-700">Ce poste est le poste synchroniseur.</b> : <b className="text-slate-600">Ce poste n'est pas le poste synchroniseur.</b>}
               {ext && ext.designated && <> · identifiants MMTE {ext.hasMmte ? "✔" : "à renseigner"} · GUCE {ext.hasGuce ? "✔" : "à renseigner"} · automatique {ext.enabled ? `à ${ext.h1} et ${ext.h2}` : "désactivé"}</>}
