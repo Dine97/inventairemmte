@@ -112,7 +112,9 @@ async function syncQueue(ses, log, sum, opt) {
   const t0 = Date.now();
   sum.fiches = sum.fiches || { mmte: 0, guce: 0, completes: 0 };
   let backfillLeft = opt.backfill || 0;
+  let lastTry = Date.now();
   for (;;) {
+    if (!ses.mmte && Date.now() - lastTry > 5 * 60e3) { lastTry = Date.now(); const r = await syncSession("mmte", opt.cfg); if (r.ok) { ses.mmte = true; log("MMTE de nouveau accessible : " + r.msg); } }
     if (Date.now() - t0 > opt.budget) { log("File d'attente : temps imparti atteint, la suite au prochain passage"); break; }
     const items = await syncApi("sync_next", { limit: 20, backfill: backfillLeft > 0, mmte: ses.mmte, guce: ses.guce });
     if (!items || !items.length) break;
@@ -162,7 +164,7 @@ async function syncRun(kind) {
   if (!key) return { ok: false, message: "Poste non désigné comme poste synchroniseur." };
   syncRunning = { kind, step: "démarrage", done: 0, started: new Date().toISOString() };
   const lines = []; const log = (t) => { lines.push(`${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} ${t}`); };
-  const sum = {}; let status = "ok"; let start = null;
+  const sum = {}; let status = "ok"; let start = null; let mmteLu = false;
   try {
     start = await syncApi("sync_run_start", { kind, version: chrome.runtime.getManifest().version });
     const m = await syncSession("mmte", cfg); log(`MMTE : ${m.msg}`);
@@ -175,7 +177,9 @@ async function syncRun(kind) {
       try { await syncRegistres(start, log, sum); } catch (e) { status = "partielle"; log("Registres interrompus : " + (e.message || e)); }
       try { await syncMmteInfos((await syncCfg()).state, log, sum); } catch (e) { log("Tableau de bord / manifestes MMTE : " + (e.message || e)); }
     }
-    await syncQueue(ses, log, sum, { cfg, backfill: kind === "complete" ? cfg.backfill : kind === "manuel" ? 200 : 0, budget: kind === "complete" ? 3 * 3600e3 : kind === "continu" ? 4 * 60e3 : 45 * 60e3 });
+    const budget = kind === "complete" ? 3 * 3600e3 : kind === "continu" ? 4 * 60e3 : 45 * 60e3;
+    await syncQueue(ses, log, sum, { cfg, backfill: kind === "complete" ? cfg.backfill : kind === "manuel" ? 200 : 0, budget: m.ok ? budget : Math.min(budget, 10 * 60e3) });
+    mmteLu = m.ok;
     if (m.ok && (kind === "dimanche" || (kind === "complete" && new Date().getDay() === 0))) {
       try { await syncControles(start, log, sum); } catch (e) { status = "partielle"; log("Contrôles interrompus : " + (e.message || e)); }
     }
@@ -186,7 +190,8 @@ async function syncRun(kind) {
   syncRunning = null;
   const { state } = await syncCfg();
   const days = { ...(state.days || {}) };
-  if (kind === "complete" || kind === "rapide") days[kind] = isoDay(new Date());
+  // la synchronisation du jour n'est comptée faite que si MMTE a pu être lu (sinon elle est retentée au prochain tour, quand le VPN revient)
+  if ((kind === "complete" || kind === "rapide") && mmteLu) days[kind] = isoDay(new Date());
   // (state relu ici : days.manifestes a pu être mis à jour pendant la synchronisation)
   await syncSaveState({ last, days, [kind === "continu" ? "lastContinu" : "lastRun"]: last });
   return { ok: status !== "erreur", status, summary: sum, log: lines };
