@@ -480,7 +480,8 @@ function StkPtu({ ptuId: fixed }) {
   const load = () => stkCall("ptu_overview").then(setD).catch((e) => setErr(stkErrText(e)));
   useEffect(() => { load(); }, []);
   const ptus = d ? d.ptus : [];
-  const man = d ? d.manifestes.filter((m) => !ptu || m.ptu_id === Number(ptu)) : [];
+  // du plus récent au plus ancien (date d'enregistrement du manifeste, puis numéro)
+  const man = d ? d.manifestes.filter((m) => !ptu || m.ptu_id === Number(ptu)).sort((a, b) => String(b.date_arrivee || "").localeCompare(String(a.date_arrivee || "")) || String(b.numero).localeCompare(String(a.numero))) : [];
   const sum = man.reduce((a, m) => ({ n: a.n + m.manifestes, p: a.p + m.en_parc, e: a.e + m.enleves, r: a.r + m.au_ptu }), { n: 0, p: 0, e: 0, r: 0 });
   const showLate = async () => {
     try { const r = await stkCall("ptu_vehicules", { ptu_id: ptu || null }); setLate(r.filter((x) => x.devenir === "au_ptu" && x.jours > X.ptuDelai).filter((x) => !ptu || true)); }
@@ -512,9 +513,11 @@ function StkPtu({ ptuId: fixed }) {
         <StkTable rows={man} rowKey={(r) => r.id} onRow={(r) => setOpen(r)} empty="Aucun manifeste importé." columns={[
           { key: "numero", label: "Manifeste", render: (r) => <b className="font-plex-mono text-[#0B1F38] whitespace-nowrap">{r.numero}</b> },
           { key: "navire", label: "Navire", render: (r) => r.navire || "—" },
-          { key: "date_arrivee", label: "Arrivée", render: (r) => stkFmt(r.date_arrivee) },
+          { key: "date_arrivee", label: "Enregistré le", render: (r) => stkFmt(r.date_arrivee) },
           ...(ptu ? [] : [{ key: "ptu", label: "PTU", render: (r) => <span className="whitespace-nowrap">{r.ptu}</span> }]),
-          { key: "manifestes", label: "Manifestés", render: (r) => <span className="font-plex-mono">{r.manifestes}</span> },
+          { key: "manifestes", label: "Manifestés", sort: (r) => (r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes), render: (r) => <span className="font-plex-mono">{r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes}</span> },
+          { key: "vus_a_quai", label: "VAQ", sort: (r) => (r.vus_a_quai == null ? -1 : r.vus_a_quai), render: (r) => <span className="font-plex-mono font-bold text-[#3C3489]" title="Vus à quai (CVQ MMTE)">{r.vus_a_quai != null ? r.vus_a_quai : "—"}</span> },
+          { key: "ecart", label: "Écart", sort: (r) => (r.ecart == null ? -1 : r.ecart), render: (r) => <span className={`font-plex-mono ${r.ecart ? "text-rose-700 font-bold" : "text-slate-400"}`} title="Manifestés − vus à quai (CVQ MMTE)">{r.ecart != null ? r.ecart : "—"}</span> },
           { key: "en_parc", label: "En parc", render: (r) => <span className="font-plex-mono text-emerald-700">{r.en_parc}</span> },
           { key: "enleves", label: "Enlevés", render: (r) => <span className="font-plex-mono text-sky-700">{r.enleves}</span> },
           { key: "au_ptu", label: "Encore au PTU", render: (r) => <span className={`font-plex-mono font-bold ${r.au_ptu && r.au_ptu_depuis_max > X.ptuDelai ? "text-rose-700" : r.au_ptu ? "text-amber-700" : "text-slate-400"}`}>{r.au_ptu}{r.au_ptu && r.au_ptu_depuis_max > X.ptuDelai ? ` (jusqu'à ${r.au_ptu_depuis_max} j)` : ""}</span> }
