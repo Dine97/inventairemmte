@@ -50,7 +50,7 @@ const cvqNeeds = (m, prev) => {
     needC: m.vq > 0 && (part || !!t.sans_detail || t.vq !== m.vq),
     needTot: part || chg || t.demandes !== m.demandes || t.enleves !== m.enleves };
 };
-async function syncCvq(start, log, sum) {
+async function syncCvq(start, log, sum, opts = {}) {
   const state = (await syncApi("ptu_cvq_state")) || [];
   sum.cvq = { manifestes: 0, entrees: 0, demandes: 0, enleves: 0, erreurs: 0 };
   const travail = [];
@@ -100,8 +100,10 @@ async function syncCvq(start, log, sum) {
   }
   // totaux seuls (rien à lire)
   for (const x of travail.filter((x) => !x.needA && !x.needB && !x.needC && x.needTot)) await step(x, "totaux", () => save(x.p, x.m, { totaux: cvqTot(x.m) }));
-  // C) détail du CVQ (description, date, poids), en dernier
-  for (const x of travail.filter((x) => x.needC)) {
+  // C) détail du CVQ (description, date, poids), en dernier — 1.9.6 : seulement à la complète, 30 minutes au plus (le reste à la suivante)
+  const tC = Date.now();
+  for (const x of travail.filter((x) => x.needC && opts.detail)) {
+    if (Date.now() - tC > (opts.budgetC || 30 * 60e3) || (syncRunning && syncRunning.interrompre)) { log("Détail du CVQ : la suite à la prochaine synchronisation complète"); break; }
     const ok = await step(x, "détail CVQ", async () => {
       const d = await off("mmteCvqListe", [x.m.mmte_id, "cvq"], 1800000);
       if (d.etat !== "ok") throw new Error(d.message || d.etat);
@@ -325,7 +327,7 @@ async function syncRun(kind, opts = {}) {
   if (syncRunning) return { ok: false, message: "Une synchronisation est déjà en cours." };
   const { cfg, key } = await syncCfg();
   if (!key) return { ok: false, message: "Poste non désigné comme poste synchroniseur." };
-  syncRunning = { kind, step: "démarrage", done: 0, started: new Date().toISOString() };
+  syncRunning = { kind, step: "démarrage", done: 0, started: new Date().toISOString(), phase: "connexion" };
   // mode de la lecture de fond : choisi au clic, repris après une synchronisation planifiée, ou plage de nuit
   const st0 = (await syncCfg()).state;
   let mode = opts.mode || null;
@@ -344,9 +346,12 @@ async function syncRun(kind, opts = {}) {
     if (!m.ok && !g.ok) throw new Error("Ni MMTE ni le GUCE ne sont accessibles (VPN non connecté ?).");
     if (!m.ok || !g.ok) status = "partielle";
     if (m.ok && kind !== "continu" && kind !== "fond") {
-      try { await syncCvq(start, log, sum); } catch (e) { status = "partielle"; log("CVQ interrompu : " + (e.message || e)); }
+      syncRunning.phase = "cvq";
+      try { await syncCvq(start, log, sum, { detail: kind === "complete" }); } catch (e) { status = "partielle"; log("CVQ interrompu : " + (e.message || e)); }
+      syncRunning.phase = "registres";
       try { await syncRegistres(start, log, sum); } catch (e) { status = "partielle"; log("Registres interrompus : " + (e.message || e)); }
       if (kind === "complete") { try { await syncRegistresCopie(start, log, sum, 60 * 60e3); } catch (e) { status = "partielle"; log("Copie des registres interrompue : " + (e.message || e)); } }
+      syncRunning.phase = "mmte";
       try { await syncMmteInfos((await syncCfg()).state, log, sum); } catch (e) { log("Tableau de bord / manifestes MMTE : " + (e.message || e)); }
     }
     mmteLu = m.ok;
@@ -354,14 +359,21 @@ async function syncRun(kind, opts = {}) {
     if (m.ok && (kind === "dimanche" || (kind === "complete" && new Date().getDay() === 0))) {
       try { await syncControles(start, log, sum); } catch (e) { status = "partielle"; log("Contrôles interrompus : " + (e.message || e)); }
     }
-    // la complète / rapide du jour est comptée faite dès maintenant (la suite est la lecture de fond)
-    if ((kind === "complete" || kind === "rapide") && mmteLu) { const st = (await syncCfg()).state; await syncSaveState({ days: { ...(st.days || {}), [kind]: isoDay(new Date()) } }); }
+    // la complète / rapide du jour est comptée faite dès maintenant (la suite est la lecture de fond) ;
+    // 1.9.6 : une manuelle (CVQ, registres, tableau de bord faits) vaut aussi pour les heures déjà passées : pas de complète relancée juste après
+    if (mmteLu && kind !== "continu" && kind !== "fond") {
+      const st = (await syncCfg()).state, dd = { ...(st.days || {}) }, today = isoDay(new Date()), hm = hmNow();
+      if (kind === "complete" || kind === "rapide") dd[kind] = today;
+      if (kind === "manuel" || kind === "dimanche") { if (hm >= cfg.h1) dd.complete = today; if (hm >= cfg.h2) dd.rapide = today; }
+      await syncSaveState({ days: dd });
+    }
+    syncRunning.phase = "lecture";
     if (mode) raisonFond = await syncJusquauBout(kind, ses, log, sum, cfg, mode);
     else await syncQueue(ses, log, sum, { cfg, backfill: kind === "manuel" ? 200 : 0, budget: kind === "continu" ? 4 * 60e3 : 45 * 60e3 }); // hors lecture de fond : châssis demandés seulement
   } catch (e) { status = "erreur"; log("Erreur : " + (e.message || e)); }
   const ended = new Date().toISOString();
   if (start && start.run_id && (kind !== "continu" || lines.length > 2 || status !== "ok")) await syncApi("sync_run_end", { run_id: start.run_id, status, summary: sum, log: lines }).catch(() => {});
-  const last = { kind, status, started: syncRunning.started, ended, summary: sum, log: lines.slice(-12) };
+  const last = { kind, status, started: syncRunning.started, ended, summary: sum, log: lines.slice(-12), raison: raisonFond || "" };
   const suite = syncRunning && syncRunning.interrompre && syncRunning.interrompre !== "stop" ? { kind: syncRunning.interrompre, mode: syncRunning.suiteMode } : null;
   if (syncRunning && syncRunning.reprise) await syncSaveState({ reprise: syncRunning.reprise });
   syncRunning = null; clearInterval(syncKeep); syncKeep = null;
@@ -374,6 +386,15 @@ async function syncRun(kind, opts = {}) {
   if (raisonFond === "tout est lu") { extra.toutLu = isoDay(new Date()); if (mode && mode.type === "fenetre") { const hm = hmNow(); extra.fondNuit = isoDay(new Date()) + (hm < cfg.fondFin ? "m" : "s"); } }
   else if (raisonFond) extra.toutLu = null;
   await syncSaveState({ last, days, ...extra, [kind === "continu" ? "lastContinu" : "lastRun"]: last });
+  // 1.9.6 : message Windows à chaque fin ou arrêt (sauf la file d'attente des 5 minutes), même si l'application est fermée
+  if (kind !== "continu") {
+    const f = sum.fiches || {}, cp = sum.copie || {}, cv = sum.cvq || {};
+    const arret = raisonFond === "arrêtée à votre demande" ? "arrêtée" : status === "erreur" ? "interrompue" : suite ? "mise en pause" : "terminée";
+    const KL = { complete: "complète", rapide: "rapide", manuel: "manuelle", dimanche: "du dimanche", fond: "de fond" };
+    const detail = [`${f.mmte || 0} fiche(s) MMTE, ${f.guce || 0} GUCE`, cp.lignes ? `copie ${cp.lignes} ligne(s)` : "", cv.entrees ? `CVQ ${cv.entrees} entrée(s)` : ""].filter(Boolean).join(" · ");
+    const pourquoi = status === "erreur" ? (lines.find((l) => /Erreur/.test(l)) || "").replace(/^\d\d:\d\d /, "") : suite ? `la synchronisation ${KL[suite.kind] || suite.kind} passe en priorité, la lecture reprend ensuite` : raisonFond;
+    try { chrome.notifications.create("bc-sync-" + Date.now(), { type: "basic", iconUrl: "icone128.png", title: `Synchronisation ${KL[kind] || kind} ${arret}`, message: [detail, pourquoi].filter(Boolean).join("\n"), priority: 1 }); } catch (e) {}
+  }
   if (suite) setTimeout(() => syncRun(suite.kind, suite.mode ? { mode: suite.mode } : {}).catch(() => {}), 1000);
   return { ok: status !== "erreur", status, summary: sum, log: lines };
 }

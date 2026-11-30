@@ -105,6 +105,17 @@ function StkSyncScreen() {
   const running = !!(ext && ext.running);
   useEffect(() => { load(); loadExt(); const t = setInterval(() => { load(); loadExt(); }, running ? 6000 : 20000); return () => clearInterval(t); }, [ok16, running]);
   const [choix, setChoix] = useState(false);
+  // 6.33.1 : message à la fin ou à l'arrêt d'une synchronisation suivie depuis cet écran
+  const prevRun = useRef(null);
+  useEffect(() => {
+    const was = prevRun.current; prevRun.current = ext && ext.running ? ext.running : null;
+    if (was && was.kind !== "continu" && ext && !ext.running && ext.last) {
+      const l = ext.last, f = (l.summary && l.summary.fiches) || {}, cp = (l.summary && l.summary.copie) || {};
+      const etat = l.raison === "arrêtée à votre demande" ? "arrêtée" : l.status === "erreur" ? "interrompue" : "terminée";
+      toast && toast(`Synchronisation ${etat} · ${f.mmte || 0} fiche(s) MMTE, ${f.guce || 0} GUCE${cp.lignes ? ` · copie ${cp.lignes} ligne(s)` : ""}${l.raison && etat !== "arrêtée" ? ` · ${l.raison}` : ""}`);
+      load();
+    }
+  }, [ext]);
   const designer = async () => {
     setBusy("designer");
     try { const k = await stkCall("sync_key_create", { poste: `PC de ${C.userName || "l'administrateur"}` }); await stkBcrCall("sync_config", { key: k.key }, 10000); toast && toast("Ce poste est le poste synchroniseur"); await loadExt(); await load(); }
@@ -227,6 +238,11 @@ function StkSyncEnCours({ run, d, onStop, busy }) {
   const bar = (p, col) => <div className="h-2 rounded bg-slate-100"><div className="h-2 rounded" style={{ width: `${p}%`, background: col }} /></div>;
   return <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-2" data-testid="sync-encours">
     <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /><b className="text-[#0B1F38] flex-1">Synchronisation en cours{run.kind === "fond" ? " (lecture de fond)" : ""}</b><span className="text-xs text-slate-500">{titre}</span></div>
+    {run.phase && <div className="flex flex-wrap items-center gap-1 text-[11px]" data-testid="sync-phases">{[["connexion", "Connexions"], ["cvq", "CVQ des PTU"], ["registres", "Registres"], ["mmte", "Tableau de bord MMTE"], ["lecture", "Fiches et copie"]].map(([k, l], i, arr) => {
+      const cur = arr.findIndex((x) => x[0] === run.phase), etat = i < cur ? "fait" : i === cur ? "encours" : "attente";
+      return <React.Fragment key={k}>{i > 0 && <span className="text-slate-300">›</span>}<span className={`px-2 py-0.5 rounded-md border ${etat === "fait" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : etat === "encours" ? "bg-[#EEEDFE] text-[#3C3489] border-[#AFA9EC] font-bold" : "text-slate-400 border-slate-200"}`}>{etat === "fait" ? "✓ " : ""}{l}</span></React.Fragment>; })}</div>}
+    <div className="text-xs text-slate-500">Vous pouvez quitter cette page ou fermer l'outil : la synchronisation continue dans l'extension (Chrome doit rester ouvert, le PC allumé). Un message Windows s'affiche à la fin ou à l'arrêt.</div>
+    {run.phase && run.phase !== "lecture" && <div className="text-xs text-slate-500">Les fiches et la copie avancent après le CVQ, les registres et le tableau de bord MMTE.</div>}
     <div className="grid md:grid-cols-2 gap-3">
       <div><div className="text-xs text-slate-500 mb-1">Fiches MMTE · {Number(cov.mmte || 0).toLocaleString("fr-FR")} / {Number(cov.presents || 0).toLocaleString("fr-FR")} véhicules</div>{bar(pf, "#534AB7")}<div className="text-[11px] text-slate-400 mt-0.5">{run.done} fiche(s) lue(s) depuis le début</div></div>
       <div><div className="text-xs text-slate-500 mb-1">Copie de la page Châssis · page {Number(av.next || 1).toLocaleString("fr-FR")}{pages ? ` / ${pages.toLocaleString("fr-FR")}` : ""}</div>{bar(av.complete_at && av.v === 2 ? 100 : pc, "#1D9E75")}<div className="text-[11px] text-slate-400 mt-0.5">{Number(c.chassis || 0).toLocaleString("fr-FR")} châssis copiés</div></div>
