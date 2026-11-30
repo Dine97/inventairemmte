@@ -388,7 +388,7 @@ function StkSearch({ preset }) {
     { key: "veh", label: "Véhicule", sort: (r) => stkVeh(r), render: (r) => stkVeh(r) || "—" },
     { key: "navire", label: "Navire", render: (r) => r.navire || "—" },
     { key: "parcName", label: "Parc actuel", render: (r) => r.parcName ? <span className="font-semibold">{r.parcName}</span> : <StkBadge tone={STK_SIT_TONE.sorti}>Sorti</StkBadge> },
-    { key: "date_arrivee", label: "Arrivée", render: (r) => stkFmt(r.date_arrivee) || "—" }
+    { key: "date_arrivee", label: "Départ (manifeste)", render: (r) => stkArrCell(r) }
   ];
   if (cfg.transfert) cols.push({ key: "date_transfert", label: "Transfert", render: (r) => stkFmt(r.date_transfert) || "—" });
   cols.push({ key: "depot", label: "Date de dépôt", sort: (r) => stkSit(r, today, cfg).depot, render: (r) => stkFmt(stkSit(r, today, cfg).depot) || "—" });
@@ -506,11 +506,12 @@ function StkVehicleModal({ target, onClose }) {
         <Info l="Châssis" v={v.chassis} mono />
         <Info l="Marque" v={v.marque} /><Info l="Modèle" v={v.modele} /><Info l="Année" v={v.annee} />
         <Info l="Navire" v={v.navire} k="navire" /><Info l="Manifeste / ATP" v={v.manifeste} k="manifeste" /><Info l="N° BL" v={v.bl} k="bl" /><Info l="Importateur" v={v.importateur} />
-        <Info l="Date d'arrivée" v={stkFmt(v.date_arrivee)} k="date_arrivee" />
+        <Info l={v.date_arrivee_src === "mmte" ? "Enregistrement du manifeste (MMTE)" : "Date de départ (parc · à confirmer)"} v={stkFmt(v.date_arrivee)} k="date_arrivee" />
+        {v.date_arrivee_parc && v.date_arrivee_parc !== v.date_arrivee && <Info l="Arrivée déclarée par le parc" v={`${stkFmt(v.date_arrivee_parc)} (${Math.abs(stkDiff(v.date_arrivee, v.date_arrivee_parc))} j d'écart)`} />}
         {cfg.transfert && <Info l="Date de transfert" v={stkFmt(v.date_transfert)} />}
-        <Info l={cfg.mmte && v.mmte_depot_date ? "Date de dépôt (MMTE)" : "Date de dépôt (calculée)"} v={stkFmt(sit.depot)} />
-        {v.mmte_depot_date && <Info l="Dépôt selon MMTE" v={`${stkFmt(v.mmte_depot_date)}${v.date_arrivee ? ` (écart ${stkDiff(stkAddDays(v.date_arrivee, cfg.duree), v.mmte_depot_date)} j)` : ""}`} />}
-        <Info l="Durée de séjour" v={sit.sejour != null ? `${sit.sejour} jours` : ""} />
+        <Info l={v.mmte_depot_date && (cfg.mmte || v.date_arrivee_src === "mmte") ? "Date de dépôt (MMTE)" : "Date de dépôt (calculée)"} v={stkFmt(sit.depot)} />
+        {v.mmte_depot_date && v.date_arrivee_src !== "mmte" && <Info l="Dépôt selon MMTE" v={`${stkFmt(v.mmte_depot_date)}${v.date_arrivee ? ` (écart ${stkDiff(stkAddYear(v.date_arrivee), v.mmte_depot_date)} j)` : ""}`} />}
+        <Info l="Durée de séjour" v={sit.sejour != null ? `${sit.sejour} jours${v.date_arrivee_src === "mmte" ? " depuis le manifeste" : ""}` : ""} />
         {v.chassis_raw && v.chassis_raw !== v.chassis && <Info l="Châssis tel qu'écrit" v={v.chassis_raw} mono />}
       </div>
       <StkMmteCompare v={{ ...v, entry_date: ((d.stays || []).find((s) => !s.exit_date) || {}).entry_date }} parcName={d.parc ? d.parc.name : ""} auto={!!target.autoMmte} onSaved={load} />

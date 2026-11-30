@@ -44,7 +44,7 @@ function stkFriseEvents(d, C) {
     const cp = d.copie, cvq = (v.data && v.data.cvq) || null;
     const man = (cp && cp.manifeste) || v.manifeste;
     if (cp && cp.enreg) add({ date: cp.enreg, titre: "Arrivée au port · manifeste", src: "mmte", details: [man, v.navire, cp.depot ? `dépôt légal le ${stkFmt(cp.depot)}` : ""].filter(Boolean).join(" · ") });
-    else if (v.date_arrivee) add({ date: v.date_arrivee, titre: "Arrivée au port", src: "parc", details: [man, v.navire].filter(Boolean).join(" · ") });
+    else if (v.date_arrivee) add({ date: v.date_arrivee, titre: v.date_arrivee_src === "mmte" ? "Arrivée au port · manifeste" : "Arrivée au port", src: v.date_arrivee_src === "mmte" ? "mmte" : "parc", details: [man, v.navire, v.date_arrivee_src === "mmte" ? "date d'enregistrement du manifeste" : ""].filter(Boolean).join(" · ") });
     if (cvq && cvq.date) add({ date: cvq.date, titre: "Vu à quai (CVQ)", src: "mmte", details: [cvq.besc && `BESC ${cvq.besc}`, cvq.poids && `${cvq.poids} kg`].filter(Boolean).join(" · ") });
   }
   // GUCE : mouvements de l'unité de manutention

@@ -19,6 +19,14 @@ function stkAddDays(iso, n) {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+// 6.36 : même jour l'année suivante (règle de MMTE pour la date de dépôt)
+function stkAddYear(iso) { if (!iso) return null; const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); const t = new Date(Date.UTC(y + 1, m - 1, d, 12)); if (t.getUTCMonth() !== m - 1) t.setUTCDate(0); return t.toISOString().slice(0, 10); }
+// date de départ : enregistrement du manifeste MMTE (sinon date du parc « à confirmer »)
+function stkArrCell(r) {
+  if (!r || !r.date_arrivee) return "—";
+  if (r.date_arrivee_src === undefined) return stkFmt(r.date_arrivee);
+  return <span className="whitespace-nowrap">{stkFmt(r.date_arrivee)}{r.date_arrivee_src === "mmte" ? <span className="ml-1 rounded bg-[#EEEDFE] text-[#3C3489] px-1 text-[10px] font-bold">MMTE</span> : <span className="ml-1 rounded border border-slate-300 text-slate-500 px-1 text-[10px]" title="Date du fichier du parc, en attendant la date d'enregistrement du manifeste dans MMTE">à confirmer</span>}</span>;
+}
 function stkDiff(a, b) { // jours de a à b
   return Math.round((new Date(String(b).slice(0, 10) + "T12:00:00Z") - new Date(String(a).slice(0, 10) + "T12:00:00Z")) / 864e5);
 }
@@ -36,9 +44,9 @@ function stkSettings(S) {
 }
 // Situation d'un véhicule à la date de référence
 function stkSit(row, ref, cfg) {
-  const useM = !!(cfg.mmte && row && row.mmte_depot_date);
-  if (!row || (!row.date_arrivee && !useM)) return { code: "sans_date", label: "Date d'arrivée inconnue", depot: null, restant: null, sejour: null };
-  const depot = useM ? String(row.mmte_depot_date).slice(0, 10) : stkAddDays(row.date_arrivee, cfg.duree);
+  const useM = !!(row && row.mmte_depot_date && (cfg.mmte || row.date_arrivee_src === "mmte"));
+  if (!row || (!row.date_arrivee && !useM)) return { code: "sans_date", label: "Date de départ inconnue", depot: null, restant: null, sejour: null };
+  const depot = useM ? String(row.mmte_depot_date).slice(0, 10) : Number(cfg.duree) === 365 ? stkAddYear(row.date_arrivee) : stkAddDays(row.date_arrivee, cfg.duree);
   const restant = stkDiff(ref, depot);
   const sejour = row.date_arrivee ? stkDiff(row.date_arrivee, ref) : null;
   if (restant <= 0) return { code: "depot", label: "En dépôt", depot, restant, sejour };
@@ -103,7 +111,7 @@ function stkExportCols(cfg, ref, extra) {
     { h: "Navire", k: "navire", w: 20 },
     { h: "Manifeste / ATP", k: "manifeste", w: 14 },
     { h: "N° BL", k: "bl", w: 14 },
-    { h: "Date d'arrivée", x: (r) => stkFmt(r.date_arrivee), w: 12 }
+    { h: "Date de départ (enreg. manifeste)", x: (r) => stkFmt(r.date_arrivee) + (r.date_arrivee && r.date_arrivee_src && r.date_arrivee_src !== "mmte" ? " (parc, à confirmer)" : ""), w: 14 }
   ];
   if (cfg.transfert) cols.push({ h: "Date de transfert", x: (r) => stkFmt(r.date_transfert), w: 12 });
   cols.push({ h: "Date de dépôt", x: (r) => stkFmt(stkSit(r, ref, cfg).depot), w: 12 });
@@ -216,7 +224,7 @@ function stkCols(cfg, ref, opts) {
     { key: "navire", label: "Navire", render: (r) => <span className="text-slate-600">{r.navire || "—"}</span> }
   ];
   if (opts.parc) cols.push({ key: "parc", label: "Parc", render: (r) => <span className="font-semibold text-slate-700">{r.parc || (r.parcName) || "—"}</span> });
-  cols.push({ key: "date_arrivee", label: "Arrivée", render: (r) => stkFmt(r.date_arrivee) || "—" });
+  cols.push({ key: "date_arrivee", label: "Départ (manifeste)", render: (r) => stkArrCell(r) });
   if (cfg.transfert) cols.push({ key: "date_transfert", label: "Transfert", render: (r) => stkFmt(r.date_transfert) || "—" });
   if (opts.entree) cols.push({ key: "entry_date", label: "Entrée au parc", render: (r) => <span>{stkFmt(r.entry_date)}{r.entry_kind === "transfert" && <span className="block text-[11px] text-sky-700 font-bold">depuis {r.from_parc || "?"}</span>}{r.entry_kind === "initial" && <span className="block text-[11px] text-slate-400">stock initial</span>}{r.entry_kind !== "initial" && r.entry_from_file === false && <span className="block text-[11px] text-slate-400">date de l'import</span>}</span> });
   if (opts.sortie) cols.push({ key: "exit_date", label: "Sortie (constatée)", render: (r) => <span>{stkFmt(r.exit_date)}<span className="block text-[11px] font-bold text-slate-500">{stkExitLabel(r) || ""}{r.to_parc ? ` vers ${r.to_parc}` : ""}</span></span> });

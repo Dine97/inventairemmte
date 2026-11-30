@@ -1,4 +1,4 @@
-const CACHE_NAME = "inventaire-mmte-v106";
+const CACHE_NAME = "inventaire-mmte-v107";
 // Bibliothèques (noms de fichiers versionnés) : servies depuis l'appareil sans attendre le réseau.
 const LIB_CACHE = "inventaire-mmte-lib-v2";
 const LIBS = [
@@ -19,9 +19,9 @@ const APP_SHELL = [
   "./icons/icon-512.png",
   "./lib/jszip.min.js",
   "./lib/img/mad-roulants-nuit.jpg",
-  "./lib/app.css?v=6.35.0",
-  "./lib/stock.js?v=6.35.0",
-  "./lib/stock-worker.js?v=6.35.0",
+  "./lib/app.css?v=6.36.0",
+  "./lib/stock.js?v=6.36.0",
+  "./lib/stock-worker.js?v=6.36.0",
 ];
 
 self.addEventListener("install", (event) => {

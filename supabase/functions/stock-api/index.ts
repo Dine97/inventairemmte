@@ -145,7 +145,7 @@ function fileType(name: unknown) {
 function pick(o: any, keys: string[]) { const r: any = {}; for (const k of keys) if (o && k in o) r[k] = o[k] === "" ? null : o[k]; return r; }
 const today = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10); // heure du Bénin
 
-const LIST_COLS = "stay_id,vehicle_id,parc_id,parc,entry_import_id,entry_date,entry_kind,from_parc,exit_import_id,exit_date,exit_kind,to_parc,justif_type,justif_numero,justif_date,justif_bureau,justif_status,justif_files,justif_by,valide_by,entry_from_file,chassis,chassis_raw,marque,modele,annee,navire,manifeste,bl,date_arrivee,date_transfert,importateur,mmte_depot_date,entry_move_id,exit_move_id";
+const LIST_COLS = "stay_id,vehicle_id,parc_id,parc,entry_import_id,entry_date,entry_kind,from_parc,exit_import_id,exit_date,exit_kind,to_parc,justif_type,justif_numero,justif_date,justif_bureau,justif_status,justif_files,justif_by,valide_by,entry_from_file,chassis,chassis_raw,marque,modele,annee,navire,manifeste,bl,date_arrivee,date_transfert,importateur,mmte_depot_date,entry_move_id,exit_move_id,date_arrivee_src,date_arrivee_parc";
 const VEH_FIELDS = ["locked_fields", "chassis_raw", "marque", "modele", "annee", "navire", "manifeste", "bl", "date_arrivee", "date_transfert", "importateur", "notes", "data"];
 const STAY_FIELDS = ["parc_id", "entry_date", "entry_kind", "from_parc_id", "exit_date", "exit_kind", "to_parc_id", "justif_type", "justif_numero", "justif_date", "justif_bureau", "justif_note", "justif_status"];
 const JUSTIF_FIELDS = ["justif_type", "justif_numero", "justif_date", "justif_bureau", "justif_note"];
@@ -245,6 +245,10 @@ async function specsEnrich(maxVins: number) {
 }
 
 // ---- 6.26 : synchronisation MMTE / GUCE ----
+// 6.36 : date de référence = enregistrement du manifeste MMTE (recalée après chaque lecture MMTE, CVQ, import, liste des manifestes)
+async function recaleDates(chassis?: string[] | null) {
+  try { await sb.rpc("stock_mmte_dates_chassis", { p_chassis: chassis && chassis.length ? chassis.slice(0, 8000) : null }); } catch (_e) { /* jamais bloquant */ }
+}
 const SYNC_ACTIONS = new Set(["mmte_chassis_save", "mmte_registre_copie_save", "mmte_registre_copie", "sync_progress_get", "sync_progress_set", "mmte_kpis_save", "mmte_manifestes_save", "sync_run_start", "sync_run_end", "sync_next", "sync_report", "ptu_cvq_save", "ptu_cvq_state", "mmte_registres", "mmte_registres_save", "mmte_totaux_save", "mmte_sync"]);
 async function sha256hex(t: string) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""); }
 async function identifySync(key: string): Promise<Who & { syncId: number }> {
@@ -397,6 +401,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
         }
       }
     }
+    await recaleDates(res.map((r: any) => String(r.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "")).filter((c: string) => c.length >= 6));
     return { ok: true, mmte, guce, completes };
   },
   // 6.27 : chiffres du tableau de bord MMTE et liste des manifestes MMTE (poste synchroniseur)
@@ -415,7 +420,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
       const d = frDate(m.date) || (isoDate(String(m.date || "").slice(0, 10)) ? String(m.date).slice(0, 10) : null);
       return { numero: cutS(m.numero, 40).toUpperCase(), navire: cutS(m.navire, 100) || null, date_enreg: d, consignataire: cutS(m.consignataire, 120) || null, vu_at: now };
     }).filter((m: any) => /^M?\d{6,}/.test(m.numero) && !seen.has(m.numero) && seen.add(m.numero));
-    if (rows.length) must(await sb.from("mmte_manifestes").upsert(rows, { onConflict: "numero" }));
+    if (rows.length) { must(await sb.from("mmte_manifestes").upsert(rows, { onConflict: "numero" })); await recaleDates(null); }
     return { ok: true, n: rows.length };
   },
   // 6.31 : historique des recherches (Récentes par utilisateur et par écran ; journal pour l'administrateur)
@@ -471,7 +476,9 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
   async mmte_registre_copie_save(p, who: any) {
     if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
     const rows = (Array.isArray(p.rows) ? p.rows : []).slice(0, 3000).map((r: any) => ({ chassis: cutS(r && r.chassis, 60), bl: cutS(r && r.bl, 40), enreg: cutS(r && r.enreg, 40), depot: cutS(r && r.depot, 40), jours: cutS(r && r.jours, 10), prorogation: cutS(r && r.prorogation, 20), besc: cutS(r && r.besc, 30), statut: cutS(r && r.statut, 40) }));
-    return must(await sb.rpc("stock_mmte_registre_copie", { p_company: cutS(p.company_id, 40), p_token: String(p.token), p_rows: rows, p_fin: !!p.fin }));
+    const out = must(await sb.rpc("stock_mmte_registre_copie", { p_company: cutS(p.company_id, 40), p_token: String(p.token), p_rows: rows, p_fin: !!p.fin }));
+    await recaleDates(rows.map((r: any) => String(r.chassis || "").toUpperCase()).filter((c: string) => c.length >= 6));
+    return out;
   },
   async mmte_registre_copie(p, who: any) {
     if (!who.syncId) adminOnly(who);
@@ -529,6 +536,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     await can(who, "manifestes");
     const r = await ptuCvqRun(Array.isArray(p.items) ? p.items : [], { uid: who.uid, name: who.name + ((who as any).syncId ? "" : " (CVQ MMTE)") }, false);
     try { const ch = (Array.isArray(p.items) ? p.items : []).flatMap((m: any) => (Array.isArray(m && m.cvq) ? m.cvq : []).map((x: any) => String(x && x.chassis || ""))).filter((c: string) => c && !/^NON-D/i.test(c)); if (ch.length) await sb.rpc("sync_enqueue_new", { p_chassis: ch.slice(0, 6000), p_reason: "cvq", p_prio: 6, p_by: who.name }); } catch (_e) { /* sans effet sur le CVQ */ }
+    await recaleDates((Array.isArray(p.items) ? p.items : []).flatMap((m: any) => (Array.isArray(m && m.cvq) ? m.cvq : []).map((x: any) => String(x && x.chassis || "").toUpperCase().replace(/^NON-D[ÉE]BARQU[ÉE]-/, "").replace(/[\s\-\.\/_*]/g, ""))).filter((c: string) => c.length >= 6));
     const n = r.reduce((a: any, x: any) => ({ e: a.e + (x.entrees || 0), d: a.d + (x.demandes || 0), s: a.s + (x.enleves || 0) }), { e: 0, d: 0, s: 0 });
     if (n.e + n.d + n.s) await audit(who, "ptu_cvq", "parc", null, `CVQ MMTE : ${r.length} manifeste(s), ${n.e} entrée(s), ${n.d} départ(s) avec demande, ${n.s} enlèvement(s) direct(s)`);
     return r;
@@ -596,7 +604,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
   async search(p) {
     const q = String(p.q || "").trim().toUpperCase();
     const limit = Math.min(Number(p.limit) || 300, 2000);
-    let query = sb.from("vehicles").select("id,chassis,chassis_raw,marque,modele,annee,navire,manifeste,bl,date_arrivee,date_transfert,importateur,mmte_depot_date,current_parc_id,updated_at,parc:parcs!vehicles_current_parc_id_fkey(name)").is("deleted_at", null);
+    let query = sb.from("vehicles").select("id,chassis,chassis_raw,marque,modele,annee,navire,manifeste,bl,date_arrivee,date_arrivee_src,date_arrivee_parc,date_transfert,importateur,mmte_depot_date,current_parc_id,updated_at,parc:parcs!vehicles_current_parc_id_fkey(name)").is("deleted_at", null);
     if (q) {
       const esc = q.replace(/[%,()]/g, " ").trim();
       const cq = esc.replace(/[\s\-\.\/]/g, "");
@@ -693,6 +701,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     }
     // 6.26 : nouveaux châssis de l'import lus dans MMTE et le GUCE par le poste synchroniseur
     try { await sb.rpc("sync_enqueue_new", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "")).filter(Boolean).slice(0, 6000), p_reason: "import", p_prio: 5, p_by: who.name }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
+    await recaleDates(null);
     await audit(who, "import", "import", res.import_id, `${p.parc_name} — stock du ${p.stock_date} — ${p.file_name || ""} : ${res.nb_chassis} châssis, ${res.entrees} entrées, ${res.sorties} sorties, ${res.transferts} transferts`);
     return res;
   },
@@ -934,6 +943,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     for (const k of ["date_arrivee", "depot"]) vals[k] = isoDate(m[k]) ? String(m[k]) : "";
     const historique = Array.isArray(m.historique) ? m.historique.slice(0, 20).map((h: any) => ({ etape: cut(h && h.etape, 60), existe: !!(h && h.existe), details: (Array.isArray(h && h.details) ? h.details : []).slice(0, 8).map((t: unknown) => cut(t, 400)) })) : undefined;
     const completes = await vehicleMmteApply(v, { ...vals, ...(historique ? { historique } : {}) }, who);
+    await recaleDates([v.chassis]);
     return { ok: true, completes };
   },
   // ---- Filtres de recherche enregistrés ----
