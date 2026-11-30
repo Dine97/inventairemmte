@@ -8,6 +8,10 @@ const STK_FR_SRC = {
   parc: { label: "Fichier du parc", dot: "#EF9F27", bg: "#FAEEDA", fg: "#633806", parc: true },
   ptu: { label: "PTU", dot: "#EF9F27", bg: "#FAEEDA", fg: "#633806", parc: true },
   sortie: { label: "Fichier du parc", dot: "#EF9F27", bg: "#FAEEDA", fg: "#633806", parc: true },
+  // 6.35 : situation (séjours au parc, dépôt, sortie), toujours affichée
+  sejour: { label: "", dot: "#0B1F38", situation: true },
+  depot: { label: "", dot: "#E24B4A", situation: true },
+  fin: { label: "", dot: "#0B1F38", situation: true },
 };
 const STK_FR_MOIS = { janvier: 1, février: 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, août: 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, décembre: 12, decembre: 12 };
 // « le 12 novembre 2026 01h09:00 » → { date: "2026-11-12", heure: "01:09" }
@@ -33,7 +37,7 @@ function stkFriseEvents(d, C) {
     const par = (det.match(/\bpar (.+)$/) || [])[1];
     if (/^MANIFESTE/.test(h.etape)) det = [(det.match(/manifeste (\S+)/i) || [])[1] && `Manifeste ${det.match(/manifeste (\S+)/i)[1]}`, v.navire].filter(Boolean).join(" · ");
     else if (/^(VU A QUAI|CONSTAT)/.test(h.etape) && par) det = `Par ${par}`;
-    add({ ...p, titre, src: "mmte", details: det });
+    add({ ...p, titre, src: "mmte", details: det, etape: String(h.etape || "").trim(), par: par || "" });
   }));
   // à défaut de fiche : copie de la page Châssis et CVQ des PTU
   if (!H.length) {
@@ -71,8 +75,45 @@ function stkFriseEvents(d, C) {
         details: [stkExitLabel(s), s.justif_numero && `déclaration ${s.justif_numero}`, !ptu && J && J.label, c2 && c2.note].filter(Boolean).join(" · ") });
     }
   });
-  // même date et même heure : le GUCE avant MMTE (MMTE reprend ses informations du GUCE), puis le parc
-  const rang = { guce: 0, mmte: 1, ptu: 2, parc: 2, sortie: 2 };
+  // ---- situation : séjours au parc (constats de réception / d'enlèvement MMTE), dépôt, sortie ----
+  const today = stkToday(), sit = stkSit(v, today, C.cfg);
+  const key = (e) => e.date + " " + (e.heure || "99:99");
+  const mmEv = ev.filter((e) => e.src === "mmte").sort((a, b) => key(a).localeCompare(key(b)));
+  const recs = mmEv.filter((e) => /^CONSTAT DE RECEPTION/.test(e.etape || ""));
+  const enls = mmEv.filter((e) => /^CONSTAT D' ?ENLEVEMENT EXPLOITANT/.test(e.etape || ""));
+  const nomParc = (par) => { // « BALLA et Fils SEKANDJI » → notre « BALLA SEKANDJI » si les mots correspondent
+    const w = (x) => String(x || "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter((t) => t.length > 2 && !["ET", "FILS", "PARC", "SARL", "STE"].includes(t));
+    const W = w(par); if (!W.length) return par;
+    const cand = [...new Set((d.stays || []).map((x) => x.parc))].map((n) => ({ n, sc: w(n).filter((t) => W.includes(t)).length })).sort((a, b) => b.sc - a.sc)[0];
+    return cand && cand.sc >= Math.min(2, w(cand.n).length) ? cand.n : par;
+  };
+  const dh = (e) => `${stkFmt(e.date)}${e.heure ? " à " + e.heure : ""}`;
+  let sortie = null;
+  recs.forEach((r, i) => {
+    const suiv = recs[i + 1];
+    const fin = enls.find((x) => key(x) > key(r) && (!suiv || key(x) <= key(suiv))) || suiv || null;
+    const nom = nomParc(r.par);
+    if (fin) add({ date: r.date, heure: r.heure, src: "sejour", passe: true, titre: `Au ${nom} pendant ${stkDiff(r.date, fin.date)} jours`, details: `Du ${dh(r)} au ${dh(fin)}` });
+    else add({ date: r.date, heure: r.heure, src: "sejour", titre: `Au ${nom} depuis ${stkDiff(r.date, today)} jours`, details: `Depuis le constat de réception du ${dh(r)}` });
+    if (fin && !suiv && fin !== suiv) sortie = { date: fin.date, heure: fin.heure, source: "MMTE" };
+  });
+  if (!recs.length) { // pas de constat de réception dans MMTE : d'après le fichier du parc
+    const cur = (d.stays || []).find((x) => !x.exit_date && !stkIsPtu(C, x.parc_id));
+    if (cur && cur.entry_date) add({ date: cur.entry_date, src: "sejour", titre: `Au ${cur.parc} depuis ${stkDiff(cur.entry_date, today)} jours`, details: `D'après le fichier du parc (entrée du ${stkFmt(cur.entry_date)}) · pas de constat de réception dans MMTE` });
+  }
+  if (!sortie && !v.current_parc_id) { const last = (d.stays || []).filter((x) => x.exit_date).sort((a, b) => String(b.exit_date).localeCompare(String(a.exit_date)))[0]; if (last && !recs.length) sortie = { date: last.exit_date, source: "fichier du parc", stay: last }; }
+  const dep = v.mmte_depot_date || sit.depot, depSrc = v.mmte_depot_date ? "date MMTE" : "date calculée";
+  if (dep) {
+    if (sortie) { if (dep <= sortie.date) add({ date: dep, src: "depot", passe: true, titre: `En dépôt pendant ${stkDiff(dep, sortie.date)} jours`, details: `Du ${stkFmt(dep)} au ${stkFmt(sortie.date)}` }); }
+    else if (dep <= today) add({ date: dep, src: "depot", titre: `En dépôt depuis ${stkDiff(dep, today)} jours`, details: `Entrée en dépôt le ${stkFmt(dep)} (${depSrc})` });
+    else add({ date: dep, src: "depot", avenir: true, titre: `Passe en dépôt dans ${stkDiff(today, dep)} jours`, details: `Le ${stkFmt(dep)} (${depSrc})` });
+  }
+  if (sortie) {
+    const decl = mmEv.filter((e) => /^DECLARATION/.test(e.etape || "")).map((e) => (e.details.match(/\b\d{4}[-\s]?[A-Z]?[-\s]?\d{3,}\b/) || [])[0]).filter(Boolean).pop() || (sortie.stay && sortie.stay.justif_numero) || "";
+    add({ date: sortie.date, heure: sortie.heure, src: "fin", titre: `Sorti le ${stkFmt(sortie.date)}`, details: [decl && `Déclaration ${decl}`, dep ? (dep <= sortie.date ? `après ${stkDiff(dep, sortie.date)} jours en dépôt` : "avant le dépôt") : "", sortie.source !== "MMTE" ? `d'après le ${sortie.source}` : ""].filter(Boolean).join(" · ") });
+  }
+  // même date et même heure : le GUCE avant MMTE (MMTE reprend ses informations du GUCE), puis le parc, puis la situation
+  const rang = { guce: 0, mmte: 1, ptu: 2, parc: 2, sortie: 2, sejour: 3, depot: 4, fin: 5 };
   ev.sort((a, b) => a.date.localeCompare(b.date) || (a.heure || "99:99").localeCompare(b.heure || "99:99") || rang[a.src] - rang[b.src]);
   return ev;
 }
@@ -91,7 +132,7 @@ function StkFrise({ d, onPdf }) {
 
   const pill = (bg, fg, l) => <span className="text-[11px] px-2 py-0.5 rounded-md ml-1.5 whitespace-nowrap" style={{ background: bg, color: fg }}>{l}</span>;
   const pdf = () => {
-    const cols = [{ h: "Date", x: (e) => stkFmt(e.date) + (e.heure ? " " + e.heure : ""), w: 16 }, { h: "Étape", k: "titre", w: 34 }, { h: "Source", x: (e) => STK_FR_SRC[e.src].label, w: 14 }, { h: "Détails", k: "details", w: 60 }, { h: "Contrôle MMTE", x: (e) => (e.ctl ? e.ctl.label : ""), w: 20 }];
+    const cols = [{ h: "Date", x: (e) => stkFmt(e.date) + (e.heure ? " " + e.heure : ""), w: 16 }, { h: "Étape", k: "titre", w: 34 }, { h: "Source", x: (e) => STK_FR_SRC[e.src].label || "Situation", w: 14 }, { h: "Détails", k: "details", w: 60 }, { h: "Contrôle MMTE", x: (e) => (e.ctl ? e.ctl.label : ""), w: 20 }];
     const fin = present ? `Au ${d.parc ? d.parc.name : ""} depuis ${sit.sejour != null ? sit.sejour : "?"} jours · dépôt ${stkFmt(sit.depot) || "—"}` : `Sorti${lastOut ? " le " + stkFmt(lastOut.exit_date) : ""}`;
     stkPrintPdf(`Parcours du véhicule ${v.chassis}`, [`${stkVeh(v) || ""} · Manifeste ${v.manifeste || "—"} · BL ${v.bl || "—"} · ${v.navire || ""}`, `Situation au ${stkFmt(today)} : ${fin}`], cols, ev);
   };
@@ -103,23 +144,25 @@ function StkFrise({ d, onPdf }) {
       <button type="button" className="text-xs font-bold text-[#1B4F8C] inline-flex items-center gap-1" onClick={pdf}><Printer size={13} /> PDF</button>
     </div>
     {!ev.length && <div className="text-sm text-slate-400 mb-3">{!d.fiche || (!(d.fiche.mmte && (d.fiche.mmte.historique || []).length) && !(d.fiche.guce && (d.fiche.guce.unites || []).length)) ? "La fiche MMTE / GUCE de ce véhicule n'est pas encore lue : elle le sera à la prochaine synchronisation (ou « Lire dans MMTE » dans la fiche détaillée)." : "Aucune étape datée."}{!parcOn && nParc ? " L'historique déclaré par le parc est disponible avec le bouton orange." : ""}</div>}
-    {ev.map((e, i) => { const S = STK_FR_SRC[e.src]; return <div key={i} className="grid grid-cols-[84px_24px_minmax(0,1fr)] gap-x-2.5">
-      <div className="text-[11.5px] text-slate-500 text-right pt-0.5 leading-tight">{stkFmt(e.date)}{e.heure ? <><br />{e.heure}</> : null}</div>
-      <div className="flex flex-col items-center">{S.parc ? <div className="w-3.5 h-3.5 rounded-full mt-1 bg-white shrink-0" style={{ border: `2px solid ${S.dot}` }} /> : <div className="w-3.5 h-3.5 rounded-full mt-1 border-2 border-white shrink-0" style={{ background: S.dot }} />}<div className="w-0.5 flex-1 bg-slate-200" /></div>
-      <div className={`rounded-lg px-3 py-2 mb-3 ${S.parc ? "border border-dashed border-[#EF9F27] bg-[#FFF8EE]" : "border border-slate-200"}`} data-src={e.src}>
-        <span className="font-semibold text-[13.5px] text-[#0B1F38]">{e.titre}</span>{pill(S.bg, S.fg, S.label)}
-        {e.ctl && pill(e.ctl.ok ? "#EAF3DE" : "#FAEEDA", e.ctl.ok ? "#27500A" : "#633806", e.ctl.label)}
-        {e.details && <div className="text-xs text-slate-500 mt-0.5 break-words">{e.details}</div>}
-      </div>
-    </div>; })}
-    <div className="grid grid-cols-[84px_24px_minmax(0,1fr)] gap-x-2.5">
-      <div className="text-[11.5px] text-slate-500 text-right pt-0.5">aujourd'hui</div>
-      <div className="flex flex-col items-center"><div className="w-3.5 h-3.5 rounded-full mt-1 border-2 border-dashed border-slate-400 bg-white" /></div>
-      <div className="border border-dashed border-slate-300 rounded-lg px-3 py-2" data-testid="frise-auj">
-        {present ? <><span className="font-semibold text-[13.5px] text-[#0B1F38]">Au {d.parc ? d.parc.name : "parc"}{cur && cur.entry_date ? ` depuis ${stkDiff(cur.entry_date, today)} jours` : ""}</span>
-          <div className="text-xs text-slate-500 mt-0.5">{sit.depot ? (sit.restant != null && sit.restant > 0 ? `Passe en dépôt le ${stkFmt(sit.depot)} (dans ${sit.restant} jours)` : `En dépôt depuis le ${stkFmt(sit.depot)}`) : "Date de dépôt inconnue"} · {sit.label}</div></>
-          : <><span className="font-semibold text-[13.5px] text-[#0B1F38]">Sorti{lastOut ? ` le ${stkFmt(lastOut.exit_date)}` : ""}</span><div className="text-xs text-slate-500 mt-0.5">{lastOut ? [stkExitLabel(lastOut), STK_JUSTIF[lastOut.justif_status] && STK_JUSTIF[lastOut.justif_status].label].filter(Boolean).join(" · ") : "Plus présent dans les parcs"}</div></>}
-      </div>
-    </div>
+    {ev.map((e, i) => { const S = STK_FR_SRC[e.src];
+      // style : sources (MMTE, GUCE), parc (orange), situation (séjour, dépôt, sortie)
+      let dot = <div className="w-3.5 h-3.5 rounded-full mt-1 border-2 border-white shrink-0" style={{ background: S.dot }} />, box = "border border-slate-200", tc = "text-[#0B1F38]", dc = "text-slate-500";
+      if (S.parc) { dot = <div className="w-3.5 h-3.5 rounded-full mt-1 bg-white shrink-0" style={{ border: `2px solid ${S.dot}` }} />; box = "border border-dashed border-[#EF9F27] bg-[#FFF8EE]"; }
+      if (S.situation) {
+        if (e.passe) { dot = <div className="w-3.5 h-3.5 rounded-full mt-1 border-2 border-white shrink-0" style={{ background: e.src === "depot" ? "#F09595" : "#B4B2A9" }} />; box = "border border-slate-200 bg-slate-50"; }
+        else if (e.avenir) { dot = <div className="w-3.5 h-3.5 rounded-full mt-1 bg-white shrink-0 border-2 border-dashed border-[#BA7517]" />; box = "border border-dashed border-[#EF9F27]"; }
+        else if (e.src === "depot") { box = "border border-[#F09595] bg-[#FCEBEB]"; tc = "text-[#791F1F]"; dc = "text-[#A32D2D]"; }
+        else if (e.src === "fin") box = "border border-[#0B1F38]";
+        else box = "border border-[#B4B2A9]";
+      }
+      return <div key={i} className="grid grid-cols-[84px_24px_minmax(0,1fr)] gap-x-2.5">
+        <div className="text-[11.5px] text-slate-500 text-right pt-0.5 leading-tight">{stkFmt(e.date)}{e.heure ? <><br />{e.heure}</> : null}</div>
+        <div className="flex flex-col items-center">{dot}{i < ev.length - 1 && <div className="w-0.5 flex-1 bg-slate-200" />}</div>
+        <div className={`rounded-lg px-3 py-2 mb-3 ${box}`} data-src={e.src}>
+          <span className={`font-semibold text-[13.5px] ${tc}`}>{e.titre}</span>{S.label && pill(S.bg, S.fg, S.label)}
+          {e.ctl && pill(e.ctl.ok ? "#EAF3DE" : "#FAEEDA", e.ctl.ok ? "#27500A" : "#633806", e.ctl.label)}
+          {e.details && <div className={`text-xs mt-0.5 break-words ${dc}`}>{e.details}</div>}
+        </div>
+      </div>; })}
   </div>;
 }
