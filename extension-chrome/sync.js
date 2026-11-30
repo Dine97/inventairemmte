@@ -180,7 +180,8 @@ async function syncQueue(ses, log, sum, opt) {
 // les premières pages jusqu'à ne plus trouver de châssis nouveau. Lecture seule de MMTE.
 async function syncChassisCopie(log, sum, budget) {
   const t0 = Date.now();
-  const prog = ((await syncApi("sync_progress_get", { key: "chassis" })) || {}).value || {};
+  let prog = ((await syncApi("sync_progress_get", { key: "chassis" })) || {}).value || {};
+  if (prog.v !== 2) prog = { v: 2 }; // 1.9.4 : la passe des versions 1.9.0–1.9.3 s'arrêtait à tort à la page 1 (« terminée » sans rien copier) : on recommence
   sum.copie = sum.copie || { lignes: 0, nouveaux: 0, pages: 0 };
   const send = async (rows) => { for (let i = 0; i < rows.length; i += 500) { const r = await syncApi("mmte_chassis_save", { rows: rows.slice(i, i + 500) }); sum.copie.lignes += r.lignes || 0; sum.copie.nouveaux += r.nouveaux || 0; } };
   // 1) nouveautés : premières pages, 4 par 4, tant qu'on trouve des châssis nouveaux (copie complète déjà faite)
@@ -203,8 +204,8 @@ async function syncChassisCopie(log, sum, budget) {
       if (d.etat !== "ok" && !(d.rows && d.rows.length)) { log("Copie châssis : " + (d.message || d.etat)); break; }
       await send(d.rows); sum.copie.pages += d.to - d.from + 1;
       next = d.to + 1;
-      Object.assign(prog, { next, total: d.total || prog.total, pages: d.pages || prog.pages, passe });
-      if (d.fin) { Object.assign(prog, { next: 1, complete_at: new Date().toISOString(), passe: null }); await syncApi("sync_progress_set", { key: "chassis", value: prog }); log(`Copie châssis : copie complète terminée (${prog.total || "?"} lignes dans MMTE)`); break; }
+      Object.assign(prog, { v: 2, next, total: d.total || prog.total, pages: d.pages || prog.pages, passe });
+      if (d.fin) { Object.assign(prog, { v: 2, next: 1, complete_at: new Date().toISOString(), passe: null }); await syncApi("sync_progress_set", { key: "chassis", value: prog }); log(`Copie châssis : copie complète terminée (${prog.total || "?"} lignes dans MMTE)`); break; }
       await syncApi("sync_progress_set", { key: "chassis", value: prog });
       if (d.etat !== "ok") break;
     }

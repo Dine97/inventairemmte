@@ -17,6 +17,7 @@
         window.postMessage({ bcr: "res", id, ok: !err && !!res && res.ok, data: res && res.data, error: err ? err.message : res && res.error }, "*");
       });
     } catch (x) {
+      // extension rechargée : ce pont n'est plus valable ; s'il n'a pas été remplacé, la page doit être actualisée
       window.postMessage({ bcr: "res", id, ok: false, error: "EXTENSION_RECHARGEE" }, "*");
     }
   });

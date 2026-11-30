@@ -1,4 +1,4 @@
-Bénin Control — Recherche MMTE et GUCE (extension Chrome) — version 1.9.3
+Bénin Control — Recherche MMTE et GUCE (extension Chrome) — version 1.9.4
 =========================================================================
 
 À quoi elle sert
@@ -42,7 +42,7 @@ Mise à jour
 -----------
 Remplacez le contenu du dossier par la nouvelle version (mêmes fichiers, au même endroit), puis dans
 chrome://extensions cliquez sur la flèche « Actualiser » de l'extension, et actualisez la page de
-l'application. Le badge doit afficher la nouvelle version (v1.9.3).
+l'application. Le badge doit afficher la nouvelle version (v1.9.4).
 
 Si MMTE ou le GUCE changent leurs écrans, la lecture peut cesser de fonctionner
 (« Page indisponible » ou « Erreur ») : il faudra alors une nouvelle version de l'extension.
@@ -68,3 +68,8 @@ Nouveautés 1.9.2
 Nouveautés 1.9.3
 - PTU : les châssis vus à quai et en écart de chaque manifeste sont d'abord lus dans la page Châssis de MMTE (50 par page,
   environ 3 fois plus rapide) ; ensuite les demandes et enlèvements, puis le détail du CVQ (description, poids), en dernier.
+
+Nouveautés 1.9.4
+- Copie de la page Châssis : la première page n'était pas lue (MMTE ne renvoie rien quand la page ne change pas) et la copie
+  se croyait terminée sans rien avoir copié. Corrigé ; la copie repart de la page 1.
+- Après une mise à jour de l'extension, actualisez les pages de l'application déjà ouvertes (touche F5).

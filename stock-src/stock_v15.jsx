@@ -13,7 +13,9 @@ if (typeof window !== "undefined" && !window.__stkBcr) {
     if (e.data.bcr === "res" && STK_BCR.pending.has(e.data.id)) {
       const p = STK_BCR.pending.get(e.data.id);
       STK_BCR.pending.delete(e.data.id);
-      e.data.ok ? p.ok(e.data.data) : p.ko(new Error(e.data.error || "EXTENSION"));
+      const er = String(e.data.error || "EXTENSION");
+      // 6.32.1 : extension mise à jour ou rechargée sans que la page soit actualisée
+      e.data.ok ? p.ok(e.data.data) : p.ko(new Error(/EXTENSION_RECHARGEE|Extension context invalidated|Receiving end does not exist/i.test(er) ? "L'extension a été mise à jour ou rechargée : actualisez cette page (touche F5), puis relancez." : er));
     }
   });
 }
