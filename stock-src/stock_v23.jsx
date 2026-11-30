@@ -4,9 +4,10 @@
 const STK_FR_SRC = {
   mmte: { label: "MMTE", dot: "#534AB7", bg: "#EEEDFE", fg: "#3C3489" },
   guce: { label: "GUCE", dot: "#1D9E75", bg: "#E1F5EE", fg: "#085041" },
-  parc: { label: "Fichier du parc", dot: "#185FA5", bg: "#E6F1FB", fg: "#0C447C" },
-  ptu: { label: "PTU", dot: "#534AB7", bg: "#EEEDFE", fg: "#3C3489" },
-  sortie: { label: "Fichier du parc", dot: "#BA7517", bg: "#E6F1FB", fg: "#0C447C" },
+  // 6.34 : tout ce qui vient des parcs (fichiers, PTU) en orange ambre, caché par défaut
+  parc: { label: "Fichier du parc", dot: "#EF9F27", bg: "#FAEEDA", fg: "#633806", parc: true },
+  ptu: { label: "PTU", dot: "#EF9F27", bg: "#FAEEDA", fg: "#633806", parc: true },
+  sortie: { label: "Fichier du parc", dot: "#EF9F27", bg: "#FAEEDA", fg: "#633806", parc: true },
 };
 const STK_FR_MOIS = { janvier: 1, février: 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, août: 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, décembre: 12, decembre: 12 };
 // « le 12 novembre 2026 01h09:00 » → { date: "2026-11-12", heure: "01:09" }
@@ -70,22 +71,24 @@ function stkFriseEvents(d, C) {
         details: [stkExitLabel(s), s.justif_numero && `déclaration ${s.justif_numero}`, !ptu && J && J.label, c2 && c2.note].filter(Boolean).join(" · ") });
     }
   });
-  ev.sort((a, b) => (a.date + (a.heure || "99:99")).localeCompare(b.date + (b.heure || "99:99")));
+  // même date et même heure : le GUCE avant MMTE (MMTE reprend ses informations du GUCE), puis le parc
+  const rang = { guce: 0, mmte: 1, ptu: 2, parc: 2, sortie: 2 };
+  ev.sort((a, b) => a.date.localeCompare(b.date) || (a.heure || "99:99").localeCompare(b.heure || "99:99") || rang[a.src] - rang[b.src]);
   return ev;
 }
 
 function StkFrise({ d, onPdf }) {
   const C = React.useContext(StkCtx);
-  const [f, setF] = useState("tout");
+  const [parcOn, setParcOn] = useState(false);
   const v = d.vehicle, today = stkToday();
   const sit = stkSit(v, today, C.cfg);
   const all = useMemo(() => stkFriseEvents(d, C), [d]);
-  const keep = { tout: () => true, mmte: (e) => e.src === "mmte" || e.src === "ptu", guce: (e) => e.src === "guce", parcs: (e) => e.src === "parc" || e.src === "sortie" || e.src === "ptu" };
-  const ev = all.filter(keep[f]);
+  const nParc = all.filter((e) => STK_FR_SRC[e.src].parc).length;
+  const ev = parcOn ? all : all.filter((e) => !STK_FR_SRC[e.src].parc);
   const present = !!v.current_parc_id;
   const cur = (d.stays || []).find((s) => !s.exit_date);
   const lastOut = !present ? (d.stays || []).filter((s) => s.exit_date).sort((a, b) => String(b.exit_date).localeCompare(String(a.exit_date)))[0] : null;
-  const chip = (k, l) => <button type="button" key={k} onClick={() => setF(k)} className={`text-[11px] px-2.5 py-0.5 rounded-md border ${f === k ? "bg-[#E6F1FB] text-[#0C447C] border-[#B5D4F4] font-bold" : "border-slate-300 text-slate-500 hover:bg-slate-50"}`}>{l}</button>;
+
   const pill = (bg, fg, l) => <span className="text-[11px] px-2 py-0.5 rounded-md ml-1.5 whitespace-nowrap" style={{ background: bg, color: fg }}>{l}</span>;
   const pdf = () => {
     const cols = [{ h: "Date", x: (e) => stkFmt(e.date) + (e.heure ? " " + e.heure : ""), w: 16 }, { h: "Étape", k: "titre", w: 34 }, { h: "Source", x: (e) => STK_FR_SRC[e.src].label, w: 14 }, { h: "Détails", k: "details", w: 60 }, { h: "Contrôle MMTE", x: (e) => (e.ctl ? e.ctl.label : ""), w: 20 }];
@@ -94,16 +97,16 @@ function StkFrise({ d, onPdf }) {
   };
   return <div className="rounded-2xl border border-slate-200 bg-white p-4" data-testid="frise">
     <div className="flex flex-wrap items-center gap-1.5 mb-4 text-xs">
-      <span className="text-slate-500 mr-1">Afficher :</span>
-      {chip("tout", "Tout")}{chip("mmte", "MMTE")}{chip("guce", "GUCE")}{chip("parcs", "Parcs")}
+      <span className="text-[11px] px-2.5 py-0.5 rounded-full border border-[#B4B2A9] bg-[#F1EFE8] text-[#444441]">MMTE et GUCE</span>
+      {nParc > 0 && <button type="button" onClick={() => setParcOn(!parcOn)} data-testid="frise-parc" className={`text-[11px] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 ${parcOn ? "bg-[#FAEEDA] text-[#633806] border border-[#EF9F27] font-bold" : "border border-dashed border-[#EF9F27] text-[#854F0B] hover:bg-[#FFF8EE]"}`}>{parcOn ? "✓" : "+"} historique du parc ({nParc})</button>}
       <span className="flex-1" />
       <button type="button" className="text-xs font-bold text-[#1B4F8C] inline-flex items-center gap-1" onClick={pdf}><Printer size={13} /> PDF</button>
     </div>
-    {!ev.length && <div className="text-sm text-slate-400 mb-3">Aucune étape datée pour ce filtre.{!d.fiche ? " La fiche MMTE / GUCE n'est pas encore lue : elle le sera à la prochaine synchronisation." : ""}</div>}
+    {!ev.length && <div className="text-sm text-slate-400 mb-3">{!d.fiche || (!(d.fiche.mmte && (d.fiche.mmte.historique || []).length) && !(d.fiche.guce && (d.fiche.guce.unites || []).length)) ? "La fiche MMTE / GUCE de ce véhicule n'est pas encore lue : elle le sera à la prochaine synchronisation (ou « Lire dans MMTE » dans la fiche détaillée)." : "Aucune étape datée."}{!parcOn && nParc ? " L'historique déclaré par le parc est disponible avec le bouton orange." : ""}</div>}
     {ev.map((e, i) => { const S = STK_FR_SRC[e.src]; return <div key={i} className="grid grid-cols-[84px_24px_minmax(0,1fr)] gap-x-2.5">
       <div className="text-[11.5px] text-slate-500 text-right pt-0.5 leading-tight">{stkFmt(e.date)}{e.heure ? <><br />{e.heure}</> : null}</div>
-      <div className="flex flex-col items-center"><div className="w-3.5 h-3.5 rounded-full mt-1 border-2 border-white shrink-0" style={{ background: S.dot }} /><div className="w-0.5 flex-1 bg-slate-200" /></div>
-      <div className="border border-slate-200 rounded-lg px-3 py-2 mb-3">
+      <div className="flex flex-col items-center">{S.parc ? <div className="w-3.5 h-3.5 rounded-full mt-1 bg-white shrink-0" style={{ border: `2px solid ${S.dot}` }} /> : <div className="w-3.5 h-3.5 rounded-full mt-1 border-2 border-white shrink-0" style={{ background: S.dot }} />}<div className="w-0.5 flex-1 bg-slate-200" /></div>
+      <div className={`rounded-lg px-3 py-2 mb-3 ${S.parc ? "border border-dashed border-[#EF9F27] bg-[#FFF8EE]" : "border border-slate-200"}`} data-src={e.src}>
         <span className="font-semibold text-[13.5px] text-[#0B1F38]">{e.titre}</span>{pill(S.bg, S.fg, S.label)}
         {e.ctl && pill(e.ctl.ok ? "#EAF3DE" : "#FAEEDA", e.ctl.ok ? "#27500A" : "#633806", e.ctl.label)}
         {e.details && <div className="text-xs text-slate-500 mt-0.5 break-words">{e.details}</div>}
