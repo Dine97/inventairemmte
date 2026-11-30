@@ -344,8 +344,10 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
   async sync_run_start(p, who: any) {
     if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
     const r = must(await sb.from("sync_runs").insert({ key_id: who.syncId, poste: who.name.replace(/^Synchronisation · /, ""), kind: cutS(p.kind, 20) || "manuel", version: cutS(p.version, 20) }).select("id").single()) as any;
-    // une synchronisation restée « en cours » depuis plus de 4 h est close
-    await sb.from("sync_runs").update({ status: "interrompue", ended_at: new Date().toISOString() }).eq("status", "en_cours").lt("started_at", new Date(Date.now() - 4 * 3600e3).toISOString());
+    // 6.33 : un poste ne fait qu'une synchronisation à la fois : les siennes restées « en cours » sont closes (coupées) ;
+    // celles d'un autre poste le sont après 48 h (les lectures longues peuvent durer des heures)
+    await sb.from("sync_runs").update({ status: "interrompue", ended_at: new Date().toISOString() }).eq("status", "en_cours").eq("key_id", who.syncId).neq("id", r.id);
+    await sb.from("sync_runs").update({ status: "interrompue", ended_at: new Date().toISOString() }).eq("status", "en_cours").lt("started_at", new Date(Date.now() - 48 * 3600e3).toISOString());
     const ptus = must(await sb.from("parcs").select("id,name").eq("type", "ptu").is("deleted_at", null).order("name"));
     const registres = must(await sb.from("mmte_registres").select("*").not("parc_id", "is", null).order("company_name"));
     const parcs = must(await sb.from("parcs").select("id,name").is("deleted_at", null)) as any[];

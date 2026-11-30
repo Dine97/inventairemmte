@@ -3,7 +3,7 @@
 // traitée en continu, connexion automatique à MMTE et au GUCE. Lecture seule : rien n'est écrit dans MMTE ni dans le GUCE.
 // Les identifiants restent dans chrome.storage.local de ce poste ; seul le résultat des lectures est envoyé à l'application.
 const SYNC_API = "https://hrxldrhfqyxyzsetlamc.supabase.co/functions/v1/stock-api";
-const SYNC_DEF = { enabled: true, h1: "05:00", h2: "14:00", backfill: 300 };
+const SYNC_DEF = { enabled: true, h1: "05:00", h2: "14:00", backfill: 300, fond: "nuit", fondDebut: "19:00", fondFin: "07:00" };
 let syncRunning = null; // { kind, step, done, total, started }
 
 async function syncCfg() {
@@ -152,12 +152,13 @@ async function syncQueue(ses, log, sum, opt) {
   const t0 = Date.now();
   sum.fiches = sum.fiches || { mmte: 0, guce: 0, completes: 0 };
   let backfillLeft = opt.backfill || 0;
-  let lastTry = Date.now();
+  let lastTry = Date.now(), vide = false;
   for (;;) {
     if (!ses.mmte && Date.now() - lastTry > 5 * 60e3) { lastTry = Date.now(); const r = await syncSession("mmte", opt.cfg); if (r.ok) { ses.mmte = true; log("MMTE de nouveau accessible : " + r.msg); } }
-    if (Date.now() - t0 > opt.budget) { log("File d'attente : temps imparti atteint, la suite au prochain passage"); break; }
+    if (Date.now() - t0 > opt.budget) { if (!opt.quiet) log("File d'attente : temps imparti atteint, la suite au prochain passage"); break; }
+    if (syncRunning && syncRunning.interrompre) break;
     const items = await syncApi("sync_next", { limit: 20, backfill: backfillLeft > 0, mmte: ses.mmte, guce: ses.guce });
-    if (!items || !items.length) break;
+    if (!items || !items.length) { vide = true; break; }
     const results = [];
     for (const it of items) {
       syncRunning.step = `Fiche ${it.chassis}`;
@@ -174,44 +175,47 @@ async function syncQueue(ses, log, sum, opt) {
     sum.fiches.mmte += rep.mmte || 0; sum.fiches.guce += rep.guce || 0; sum.fiches.completes += rep.completes || 0;
     if (!ses.mmte && !ses.guce) { log("File d'attente : plus aucune session ouverte"); break; }
   }
-  if (sum.fiches.mmte || sum.fiches.guce) log(`Fiches : ${sum.fiches.mmte} MMTE, ${sum.fiches.guce} GUCE, ${sum.fiches.completes} champ(s) complété(s)`);
+  if (!opt.quiet && (sum.fiches.mmte || sum.fiches.guce)) log(`Fiches : ${sum.fiches.mmte} MMTE, ${sum.fiches.guce} GUCE, ${sum.fiches.completes} champ(s) complété(s)`);
+  return { vide };
 }
 // 1.9 : copie de la page Châssis de MMTE — d'abord la copie complète (reprise là où elle s'est arrêtée), ensuite chaque fois
 // les premières pages jusqu'à ne plus trouver de châssis nouveau. Lecture seule de MMTE.
-async function syncChassisCopie(log, sum, budget) {
+async function syncChassisCopie(log, sum, budget, opt = {}) {
   const t0 = Date.now();
   let prog = ((await syncApi("sync_progress_get", { key: "chassis" })) || {}).value || {};
   if (prog.v !== 2) prog = { v: 2 }; // 1.9.4 : la passe des versions 1.9.0–1.9.3 s'arrêtait à tort à la page 1 (« terminée » sans rien copier) : on recommence
   sum.copie = sum.copie || { lignes: 0, nouveaux: 0, pages: 0 };
   const send = async (rows) => { for (let i = 0; i < rows.length; i += 500) { const r = await syncApi("mmte_chassis_save", { rows: rows.slice(i, i + 500) }); sum.copie.lignes += r.lignes || 0; sum.copie.nouveaux += r.nouveaux || 0; } };
   // 1) nouveautés : premières pages, 4 par 4, tant qu'on trouve des châssis nouveaux (copie complète déjà faite)
-  if (prog.complete_at) {
+  if (prog.complete_at && !opt.sansNouveautes) {
     for (let a = 1; a <= 40 && Date.now() - t0 < budget; a += 4) {
       syncRunning.step = `Copie châssis · nouveautés page ${a}`;
       const d = await off("mmteChassisPages", [a, a + 3], 200000);
-      if (d.etat !== "ok") { log("Copie châssis : " + (d.message || d.etat)); return false; }
+      if (d.etat !== "ok") { log("Copie châssis : " + (d.message || d.etat)); return { complete: false, erreur: true }; }
       const before = sum.copie.nouveaux; await send(d.rows); sum.copie.pages += d.rows.length ? (d.to - d.from + 1) : 0;
       if (sum.copie.nouveaux === before || d.fin) break;
     }
   }
   // 2) copie complète (ou nouvelle passe tous les 30 jours) : 20 pages à la fois
+  let erreur = false;
   const stale = !prog.complete_at || Date.now() - Date.parse(prog.complete_at) > 30 * 864e5;
   if (stale) {
     let next = Number(prog.next) || 1; const passe = prog.passe || new Date().toISOString();
-    while (Date.now() - t0 < budget) {
+    while (Date.now() - t0 < budget && !(syncRunning && syncRunning.interrompre)) {
       syncRunning.step = `Copie châssis · page ${next}${prog.pages ? " / " + prog.pages : ""}`;
       const d = await off("mmteChassisPages", [next, next + 19], 300000);
-      if (d.etat !== "ok" && !(d.rows && d.rows.length)) { log("Copie châssis : " + (d.message || d.etat)); break; }
+      if (d.etat !== "ok" && !(d.rows && d.rows.length)) { log("Copie châssis : " + (d.message || d.etat)); erreur = true; break; }
       await send(d.rows); sum.copie.pages += d.to - d.from + 1;
       next = d.to + 1;
       Object.assign(prog, { v: 2, next, total: d.total || prog.total, pages: d.pages || prog.pages, passe });
       if (d.fin) { Object.assign(prog, { v: 2, next: 1, complete_at: new Date().toISOString(), passe: null }); await syncApi("sync_progress_set", { key: "chassis", value: prog }); log(`Copie châssis : copie complète terminée (${prog.total || "?"} lignes dans MMTE)`); break; }
       await syncApi("sync_progress_set", { key: "chassis", value: prog });
-      if (d.etat !== "ok") break;
+      if (d.etat !== "ok") { erreur = true; break; }
     }
   }
-  if (sum.copie.lignes) log(`Copie châssis : ${sum.copie.lignes} ligne(s) lue(s), ${sum.copie.nouveaux} nouvelle(s)${stale ? `, page ${prog.next || 1}/${prog.pages || "?"}` : ""}`);
+  if (sum.copie.lignes && !opt.quiet) log(`Copie châssis : ${sum.copie.lignes} ligne(s) lue(s), ${sum.copie.nouveaux} nouvelle(s)${stale ? `, page ${prog.next || 1}/${prog.pages || "?"}` : ""}`);
   return true;
+  return { complete: !!prog.complete_at && Date.now() - Date.parse(prog.complete_at) < 30 * 864e5, erreur };
 }
 // 1.9 : copie complète des registres reliés à un parc (onglet Entrées), refaite si le total a changé ou tous les 7 jours
 const regChassis = (v) => String(v || "").toUpperCase().replace(/^NON-D[ÉE]BARQU[ÉE]-/, "").replace(/[^A-Z0-9]/g, "");
@@ -268,14 +272,70 @@ async function syncControles(start, log, sum) {
 }
 
 let syncKeep = null;
-async function syncRun(kind) {
+// 1.9.5 : lecture de fond — file d'attente (avec tous les véhicules jamais lus) et copie de la page Châssis, par tranches de
+// 5 minutes en alternance (une recherche faite entre-temps passe vite). Durée choisie : un temps donné, « jusqu'à ce que tout soit
+// lu », « sans fin » (jusqu'à l'arrêt), ou la plage de lecture de fond (la nuit par défaut). Elle laisse la place aux
+// synchronisations de 05:00 et 14:00, puis reprend (le temps restant est gardé).
+const hmNow = () => new Date().toTimeString().slice(0, 5);
+const dansPlage = (a, b, hm = hmNow()) => (a <= b ? hm >= a && hm < b : hm >= a || hm < b);
+async function syncPlanifieeDue(kind) {
+  const { cfg, state } = await syncCfg();
+  const hm = hmNow(), today = isoDay(new Date()), d = state.days || {};
+  if (!cfg.enabled) return null;
+  if (kind !== "complete" && hm >= cfg.h1 && d.complete !== today) return "complete";
+  if (kind !== "rapide" && hm >= cfg.h2 && d.rapide !== today && (kind !== "complete" || d.complete === today)) return "rapide";
+  return null;
+}
+const MODE_TXT = { duree: "durée choisie", tout: "jusqu'à ce que tout soit lu", sansfin: "sans fin, jusqu'à l'arrêt", fenetre: "lecture de fond" };
+async function syncJusquauBout(kind, ses, log, sum, cfg, mode) {
+  let nouveautesFaites = false, tours = 0, raison = "", attente = 0;
+  sum.fiches = sum.fiches || { mmte: 0, guce: 0, completes: 0 };
+  syncRunning.mode = mode;
+  for (;;) {
+    const it = syncRunning.interrompre;
+    if (it === "stop") { raison = "arrêtée à votre demande"; break; }
+    if (it) { raison = "synchronisation demandée"; break; }
+    if (mode.type === "duree" && Date.now() >= mode.fin) { raison = "durée choisie écoulée"; break; }
+    if (mode.type === "fenetre" && !dansPlage(cfg.fondDebut, cfg.fondFin)) { raison = "fin de la plage de lecture de fond"; break; }
+    const due = await syncPlanifieeDue(kind);
+    if (due) { raison = `synchronisation de ${due === "complete" ? cfg.h1 : cfg.h2}`; syncRunning.interrompre = due; syncRunning.reprise = mode; break; }
+    if (!ses.mmte || !ses.guce) { const m = !ses.mmte ? await syncSession("mmte", cfg) : { ok: true }, g = !ses.guce ? await syncSession("guce", cfg) : { ok: true }; if (!ses.mmte && m.ok) ses.mmte = true; if (!ses.guce && g.ok) ses.guce = true; }
+    if (!ses.mmte && !ses.guce) { if (mode.type === "sansfin" || mode.type === "duree") { syncRunning.step = "MMTE et GUCE inaccessibles · nouvel essai dans 5 min"; await new Promise((r) => setTimeout(r, 5 * 60e3)); continue; } raison = "MMTE et GUCE inaccessibles"; break; }
+    tours++;
+    const q = await syncQueue(ses, log, sum, { cfg, backfill: 1e9, budget: 5 * 60e3, quiet: true });
+    let c = { complete: !ses.mmte, erreur: false };
+    if (ses.mmte && !syncRunning.interrompre) { try { c = await syncChassisCopie(log, sum, 5 * 60e3, { sansNouveautes: nouveautesFaites, quiet: true }); nouveautesFaites = true; } catch (e) { c = { complete: false, erreur: true }; } }
+    syncRunning.reste = { file: !q.vide, copie: !c.complete };
+    if (q.vide && c.complete) {
+      if (mode.type === "sansfin" || mode.type === "duree") { // tout est lu : on attend les nouveautés (recherches, imports, nouveaux châssis)
+        syncRunning.step = "Tout est lu · en attente de nouveaux châssis"; attente++;
+        for (let k = 0; k < 30 && !syncRunning.interrompre && !(mode.type === "duree" && Date.now() >= mode.fin); k++) await new Promise((r) => setTimeout(r, 10e3));
+        if (attente % 6 === 0) nouveautesFaites = false; // relire les premières pages de la page Châssis toutes les 30 min
+        continue;
+      }
+      raison = "tout est lu"; break;
+    }
+    if (q.vide && c.erreur) { syncRunning.step = "MMTE ne répond pas pour la copie · nouvel essai dans 5 min"; await new Promise((r) => setTimeout(r, 5 * 60e3)); ses.mmte = (await syncSession("mmte", cfg)).ok; }
+  }
+  const f = sum.fiches, cp = sum.copie || { lignes: 0, nouveaux: 0 };
+  if (tours) log(`Lecture (${MODE_TXT[mode.type]}) : ${f.mmte} fiche(s) MMTE, ${f.guce} GUCE, copie ${cp.lignes} ligne(s) (${cp.nouveaux} nouvelle(s)) — arrêt : ${raison}`);
+  return raison;
+}
+async function syncRun(kind, opts = {}) {
   if (syncRunning) return { ok: false, message: "Une synchronisation est déjà en cours." };
   const { cfg, key } = await syncCfg();
   if (!key) return { ok: false, message: "Poste non désigné comme poste synchroniseur." };
   syncRunning = { kind, step: "démarrage", done: 0, started: new Date().toISOString() };
+  // mode de la lecture de fond : choisi au clic, repris après une synchronisation planifiée, ou plage de nuit
+  const st0 = (await syncCfg()).state;
+  let mode = opts.mode || null;
+  if (!mode && st0.reprise && (st0.reprise.type !== "duree" || st0.reprise.fin > Date.now())) mode = st0.reprise;
+  if (!mode && cfg.fond === "toujours") mode = { type: "tout" };
+  if (!mode && cfg.fond === "nuit" && dansPlage(cfg.fondDebut, cfg.fondFin)) mode = { type: "fenetre" };
+  if (st0.reprise) await syncSaveState({ reprise: null });
   clearInterval(syncKeep); syncKeep = setInterval(() => { chrome.runtime.getPlatformInfo(() => {}); }, 20000);
   const lines = []; const log = (t) => { lines.push(`${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} ${t}`); };
-  const sum = {}; let status = "ok"; let start = null; let mmteLu = false;
+  const sum = {}; let status = "ok"; let start = null; let mmteLu = false; let raisonFond = "";
   try {
     start = await syncApi("sync_run_start", { kind, version: chrome.runtime.getManifest().version });
     const m = await syncSession("mmte", cfg); log(`MMTE : ${m.msg}`);
@@ -283,33 +343,38 @@ async function syncRun(kind) {
     const ses = { mmte: m.ok, guce: g.ok };
     if (!m.ok && !g.ok) throw new Error("Ni MMTE ni le GUCE ne sont accessibles (VPN non connecté ?).");
     if (!m.ok || !g.ok) status = "partielle";
-    if (m.ok && kind !== "continu") {
+    if (m.ok && kind !== "continu" && kind !== "fond") {
       try { await syncCvq(start, log, sum); } catch (e) { status = "partielle"; log("CVQ interrompu : " + (e.message || e)); }
       try { await syncRegistres(start, log, sum); } catch (e) { status = "partielle"; log("Registres interrompus : " + (e.message || e)); }
       if (kind === "complete") { try { await syncRegistresCopie(start, log, sum, 60 * 60e3); } catch (e) { status = "partielle"; log("Copie des registres interrompue : " + (e.message || e)); } }
       try { await syncMmteInfos((await syncCfg()).state, log, sum); } catch (e) { log("Tableau de bord / manifestes MMTE : " + (e.message || e)); }
     }
-    const budget = kind === "complete" ? 3 * 3600e3 : kind === "continu" ? 4 * 60e3 : 45 * 60e3;
-    await syncQueue(ses, log, sum, { cfg, backfill: kind === "complete" ? cfg.backfill : kind === "manuel" ? 200 : 0, budget: m.ok ? budget : Math.min(budget, 10 * 60e3) });
-    if (ses.mmte) {
-      const cb = kind === "complete" ? 120 * 60e3 : kind === "rapide" ? 20 * 60e3 : kind === "continu" ? 3 * 60e3 : 10 * 60e3;
-      try { await syncChassisCopie(kind === "continu" ? (t) => { if (/terminée|:\s*(?!\d)/.test(t) && !/ligne\(s\) lue/.test(t)) log(t); } : log, sum, cb); } catch (e) { log("Copie châssis interrompue : " + (e.message || e)); }
-    }
     mmteLu = m.ok;
+    // contrôles du dimanche avant la longue lecture
     if (m.ok && (kind === "dimanche" || (kind === "complete" && new Date().getDay() === 0))) {
       try { await syncControles(start, log, sum); } catch (e) { status = "partielle"; log("Contrôles interrompus : " + (e.message || e)); }
     }
+    // la complète / rapide du jour est comptée faite dès maintenant (la suite est la lecture de fond)
+    if ((kind === "complete" || kind === "rapide") && mmteLu) { const st = (await syncCfg()).state; await syncSaveState({ days: { ...(st.days || {}), [kind]: isoDay(new Date()) } }); }
+    if (mode) raisonFond = await syncJusquauBout(kind, ses, log, sum, cfg, mode);
+    else await syncQueue(ses, log, sum, { cfg, backfill: kind === "manuel" ? 200 : 0, budget: kind === "continu" ? 4 * 60e3 : 45 * 60e3 }); // hors lecture de fond : châssis demandés seulement
   } catch (e) { status = "erreur"; log("Erreur : " + (e.message || e)); }
   const ended = new Date().toISOString();
   if (start && start.run_id && (kind !== "continu" || lines.length > 2 || status !== "ok")) await syncApi("sync_run_end", { run_id: start.run_id, status, summary: sum, log: lines }).catch(() => {});
   const last = { kind, status, started: syncRunning.started, ended, summary: sum, log: lines.slice(-12) };
+  const suite = syncRunning && syncRunning.interrompre && syncRunning.interrompre !== "stop" ? { kind: syncRunning.interrompre, mode: syncRunning.suiteMode } : null;
+  if (syncRunning && syncRunning.reprise) await syncSaveState({ reprise: syncRunning.reprise });
   syncRunning = null; clearInterval(syncKeep); syncKeep = null;
   const { state } = await syncCfg();
   const days = { ...(state.days || {}) };
   // la synchronisation du jour n'est comptée faite que si MMTE a pu être lu (sinon elle est retentée au prochain tour, quand le VPN revient)
   if ((kind === "complete" || kind === "rapide") && mmteLu) days[kind] = isoDay(new Date());
   // (state relu ici : days.manifestes a pu être mis à jour pendant la synchronisation)
-  await syncSaveState({ last, days, [kind === "continu" ? "lastContinu" : "lastRun"]: last });
+  const extra = {};
+  if (raisonFond === "tout est lu") { extra.toutLu = isoDay(new Date()); if (mode && mode.type === "fenetre") { const hm = hmNow(); extra.fondNuit = isoDay(new Date()) + (hm < cfg.fondFin ? "m" : "s"); } }
+  else if (raisonFond) extra.toutLu = null;
+  await syncSaveState({ last, days, ...extra, [kind === "continu" ? "lastContinu" : "lastRun"]: last });
+  if (suite) setTimeout(() => syncRun(suite.kind, suite.mode ? { mode: suite.mode } : {}).catch(() => {}), 1000);
   return { ok: status !== "erreur", status, summary: sum, log: lines };
 }
 
@@ -320,6 +385,9 @@ async function syncTick() {
   const now = new Date(), hm = now.toTimeString().slice(0, 5), today = isoDay(now), days = state.days || {};
   if (hm >= cfg.h1 && days.complete !== today) return syncRun("complete");
   if (hm >= cfg.h2 && days.rapide !== today) return syncRun("rapide");
+  if (state.reprise && (state.reprise.type !== "duree" || state.reprise.fin > Date.now())) return syncRun("fond", { mode: state.reprise });
+  if (cfg.fond === "toujours" && state.toutLu !== today) return syncRun("fond", { mode: { type: "tout" } });
+  if (cfg.fond === "nuit" && dansPlage(cfg.fondDebut, cfg.fondFin) && state.fondNuit !== today + (hm < cfg.fondFin ? "m" : "s")) return syncRun("fond", { mode: { type: "fenetre" } });
   return syncRun("continu");
 }
 chrome.alarms.create("bc-sync", { periodInMinutes: 5 });
@@ -336,9 +404,30 @@ async function syncOp(op, args) {
   }
   if (op === "sync_state") {
     const { cfg, key, state } = await syncCfg();
-    return { designated: !!key, enabled: cfg.enabled, h1: cfg.h1, h2: cfg.h2, hasMmte: !!(cfg.mmteUser && cfg.mmtePass), hasGuce: !!(cfg.guceUser && cfg.gucePass), running: syncRunning, last: state.lastRun || null, lastContinu: state.lastContinu || null, days: state.days || {} };
+    return { designated: !!key, enabled: cfg.enabled, h1: cfg.h1, h2: cfg.h2, fond: cfg.fond, fondDebut: cfg.fondDebut, fondFin: cfg.fondFin, toutLu: state.toutLu || null, reprise: state.reprise || null, hasMmte: !!(cfg.mmteUser && cfg.mmtePass), hasGuce: !!(cfg.guceUser && cfg.gucePass), running: syncRunning, last: state.lastRun || null, lastContinu: state.lastContinu || null, days: state.days || {} };
   }
-  if (op === "sync_now") { const kind = ["complete", "rapide", "manuel", "dimanche"].includes(args && args.kind) ? args.kind : "manuel"; syncRun(kind); return { ok: true, started: true }; }
+  if (op === "sync_now") {
+    const kind = ["complete", "rapide", "manuel", "dimanche"].includes(args && args.kind) ? args.kind : "manuel";
+    // durée : minutes, « tout » (jusqu'à ce que tout soit lu) ou « sansfin » (jusqu'à l'arrêt)
+    const du = args && args.duree;
+    const mode = du === "tout" ? { type: "tout" } : du === "sansfin" ? { type: "sansfin" } : Number(du) > 0 ? { type: "duree", minutes: Number(du), fin: Date.now() + Math.min(Number(du), 24 * 60) * 60e3 } : null;
+    await syncSaveState({ reprise: null });
+    if (syncRunning) { syncRunning.interrompre = kind; syncRunning.suiteMode = mode; syncRunning.reprise = null; return { ok: true, started: false, message: "La lecture en cours s'arrête à la fin de la fiche en cours, puis la synchronisation demandée démarre." }; }
+    syncRun(kind, mode ? { mode } : {}); return { ok: true, started: true };
+  }
+  if (op === "sync_stop") {
+    await syncSaveState({ reprise: null });
+    if (syncRunning) { syncRunning.interrompre = "stop"; syncRunning.reprise = null; syncRunning.step = "Arrêt demandé · fin de la fiche en cours"; }
+    return { ok: true };
+  }
+  if (op === "sync_fond") {
+    const o = await chrome.storage.local.get(["synccfg"]); const c = { ...SYNC_DEF, ...(o.synccfg || {}) };
+    if (["off", "nuit", "toujours"].includes(args && args.fond)) c.fond = args.fond;
+    if (/^\d{2}:\d{2}$/.test((args && args.debut) || "")) c.fondDebut = args.debut;
+    if (/^\d{2}:\d{2}$/.test((args && args.fin) || "")) c.fondFin = args.fin;
+    await chrome.storage.local.set({ synccfg: c });
+    return { ok: true, fond: c.fond, debut: c.fondDebut, fin: c.fondFin };
+  }
   if (op === "sync_test") {
     const { cfg } = await syncCfg();
     const [m, g] = [await syncSession("mmte", cfg), await syncSession("guce", cfg)];

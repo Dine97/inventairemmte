@@ -5,7 +5,7 @@
   const GEN = Math.random().toString(36).slice(2);
   document.documentElement.setAttribute("data-bc-recherche", V);
   document.documentElement.setAttribute("data-bc-gen", GEN);
-  const OPS = new Set(["ping", "search", "open", "close", "retry_direct", "status", "mmte", "sync_config", "sync_state", "sync_now", "sync_test", "options"]);
+  const OPS = new Set(["ping", "search", "open", "close", "retry_direct", "status", "mmte", "sync_config", "sync_state", "sync_now", "sync_stop", "sync_fond", "sync_test", "options"]);
   window.addEventListener("message", (e) => {
     if (e.source !== window || !e.data || e.data.bcr !== "req" || !OPS.has(e.data.op)) return;
     if (document.documentElement.getAttribute("data-bc-gen") !== GEN) return; // un pont plus récent a pris le relais

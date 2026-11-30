@@ -1,4 +1,4 @@
-Bénin Control — Recherche MMTE et GUCE (extension Chrome) — version 1.9.4
+Bénin Control — Recherche MMTE et GUCE (extension Chrome) — version 1.9.5
 =========================================================================
 
 À quoi elle sert
@@ -42,7 +42,7 @@ Mise à jour
 -----------
 Remplacez le contenu du dossier par la nouvelle version (mêmes fichiers, au même endroit), puis dans
 chrome://extensions cliquez sur la flèche « Actualiser » de l'extension, et actualisez la page de
-l'application. Le badge doit afficher la nouvelle version (v1.9.4).
+l'application. Le badge doit afficher la nouvelle version (v1.9.5).
 
 Si MMTE ou le GUCE changent leurs écrans, la lecture peut cesser de fonctionner
 (« Page indisponible » ou « Erreur ») : il faudra alors une nouvelle version de l'extension.
@@ -73,3 +73,9 @@ Nouveautés 1.9.4
 - Copie de la page Châssis : la première page n'était pas lue (MMTE ne renvoie rien quand la page ne change pas) et la copie
   se croyait terminée sans rien avoir copié. Corrigé ; la copie repart de la page 1.
 - Après une mise à jour de l'extension, actualisez les pages de l'application déjà ouvertes (touche F5).
+
+Nouveautés 1.9.5
+- « Synchroniser maintenant » : choix de la durée (30 min, 1 h, 2 h, 4 h, autre durée, jusqu'à une heure donnée,
+  jusqu'à ce que tout soit lu, ou sans fin) et bouton « Arrêter ». La lecture suivante reprend là où elle s'est arrêtée.
+- Lecture de fond (réglable : la nuit, toujours ou désactivée) : fiches MMTE et GUCE de tous les véhicules jamais lus et
+  copie de la page Châssis, jusqu'à ce que tout soit lu. Les synchronisations de 05:00 et 14:00 passent en priorité.

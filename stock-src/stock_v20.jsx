@@ -102,7 +102,9 @@ function StkSyncScreen() {
   const ok16 = ver && !stkVerLt(ver, "1.6.0");
   const load = () => stkCall("sync_status", {}).then(setD).catch((e) => setErr(stkErrText(e)));
   const loadExt = () => ok16 && stkBcrCall("sync_state", {}, 10000).then(setExt).catch(() => setExt(null));
-  useEffect(() => { load(); loadExt(); const t = setInterval(() => { load(); loadExt(); }, 20000); return () => clearInterval(t); }, [ok16]);
+  const running = !!(ext && ext.running);
+  useEffect(() => { load(); loadExt(); const t = setInterval(() => { load(); loadExt(); }, running ? 6000 : 20000); return () => clearInterval(t); }, [ok16, running]);
+  const [choix, setChoix] = useState(false);
   const designer = async () => {
     setBusy("designer");
     try { const k = await stkCall("sync_key_create", { poste: `PC de ${C.userName || "l'administrateur"}` }); await stkBcrCall("sync_config", { key: k.key }, 10000); toast && toast("Ce poste est le poste synchroniseur"); await loadExt(); await load(); }
@@ -118,7 +120,7 @@ function StkSyncScreen() {
   const next = hm < h1 ? h1 : hm < h2 ? h2 : `demain ${h1}`;
   const cov = (d && d.couverture) || {};
   const tone = (s) => (s === "ok" ? "bg-emerald-500" : s === "partielle" || s === "en_cours" ? "bg-amber-400" : "bg-rose-500");
-  const kindL = { complete: "Complète", rapide: "Rapide", continu: "File d'attente", manuel: "Manuelle", dimanche: "Contrôles du dimanche" };
+  const kindL = { complete: "Complète", rapide: "Rapide", continu: "File d'attente", manuel: "Manuelle", dimanche: "Contrôles du dimanche", fond: "Lecture de fond" };
   const reasonL = { recherche: "recherches", import: "imports", cvq: "CVQ", rattrapage: "rattrapage", manuel: "manuel" };
   const kpi = (l, v, c, extra) => <div className={`rounded-2xl border bg-white px-4 py-3 ${extra || "border-[#E1EAF4]"}`}><div className="text-xs font-bold text-slate-500">{l}</div><div className={`font-plex-mono text-xl font-bold ${c || "text-[#0B1F38]"}`}>{v}</div></div>;
   return <>
@@ -130,7 +132,7 @@ function StkSyncScreen() {
         {kpi("Prochaine", next)}
         {kpi("Véhicules avec fiche MMTE", `${fmt(cov.mmte)} / ${fmt(cov.presents)}`, "text-[#3C3489]")}
         {kpi("Avec fiche GUCE", fmt(cov.guce), "text-[#3C3489]")}
-        {kpi("Copie de MMTE (châssis)", (() => { const c = d.copie || {}, av = c.avancement || {}; return av.complete_at ? `${fmt(c.chassis)} ✔` : `${fmt(c.chassis)}${av.total ? " / " + fmt(av.total) : ""}`; })(), "text-[#3C3489]")}
+        {kpi("Copie de MMTE (châssis)", (() => { const c = d.copie || {}, av = c.avancement || {}; return av.complete_at && av.v === 2 ? `${fmt(c.chassis)} ✔` : `${fmt(c.chassis)}${av.total ? " / " + fmt(av.total) : ""}`; })(), "text-[#3C3489]")}
         {kpi("File d'attente", fmt(d.file.total), "text-amber-700", d.file.total ? "border-amber-300 border-2" : "")}
       </div>
       <StkCard className="p-4 space-y-2">
@@ -147,8 +149,11 @@ function StkSyncScreen() {
             <div className="flex flex-wrap gap-2">
               {isAdmin && (!ext || !ext.designated) && <StkBtn small kind="primary" onClick={designer} disabled={!!busy} data-testid="sync-designer">Faire de ce poste le poste synchroniseur</StkBtn>}
               <StkBtn small onClick={() => op("options")}>Réglages : identifiants et horaires</StkBtn>
-              {ext && ext.designated && <><StkBtn small onClick={() => op("sync_test")} disabled={!!busy}>{busy === "sync_test" ? "Test…" : "Tester les connexions"}</StkBtn><StkBtn small onClick={() => op("sync_now", { kind: "manuel" })} disabled={!!busy || (ext && ext.running)}>Synchroniser maintenant</StkBtn></>}
+              {ext && ext.designated && <><StkBtn small onClick={() => op("sync_test")} disabled={!!busy}>{busy === "sync_test" ? "Test…" : "Tester les connexions"}</StkBtn><StkBtn small kind="primary" onClick={() => setChoix(true)} disabled={!!busy} data-testid="sync-maintenant">Synchroniser maintenant</StkBtn></>}
             </div>
+            {running && <StkSyncEnCours run={ext.running} d={d} onStop={() => op("sync_stop")} busy={busy} />}
+            {ext && ext.designated && stkVerLt(ver || "0", "1.9.5") === false && <StkSyncFond ext={ext} onSave={(a) => op("sync_fond", a)} />}
+            {ext && ext.designated && stkVerLt(ver || "0", "1.9.5") && <div className="text-xs text-amber-800">Extension {ver} : installez la version {STK_EXT_LATEST} pour choisir la durée, arrêter une synchronisation et régler la lecture de fond.</div>}
             <div className="text-xs text-slate-500">Les identifiants se saisissent dans les réglages de l'extension et restent sur ce poste. Pour que la synchronisation se fasse même PC fermé ou VPN coupé : <a className="underline font-bold text-[#1B4F8C]" href="extension/synchro-windows.zip" download>préparation Windows (VPN, réveil, Chrome)</a>.</div>
           </div>}
       </StkCard>
@@ -157,8 +162,10 @@ function StkSyncScreen() {
           <div className="font-bold text-[#0B1F38] mb-2">Programme</div>
           {[[`${h1} · complète`, "CVQ des PTU · totaux et copie complète des registres reliés à un parc · copie de la page Châssis de MMTE (reprise là où elle s'est arrêtée, puis nouveautés) · fiches MMTE et GUCE des nouveaux châssis", "complete"],
             [`${h2} · rapide`, "CVQ · totaux des registres · nouveaux châssis (imports, recherches) · suite de la copie MMTE", "rapide"],
-            ["En continu", "Toutes les 5 minutes : châssis recherchés (même depuis un téléphone), châssis des imports et du CVQ, puis quelques pages de la copie MMTE", "continu"],
+            ["En continu", "Toutes les 5 minutes : châssis recherchés (même depuis un téléphone), châssis des imports et du CVQ", "continu"],
+            [ext && ext.fond === "off" ? "Lecture de fond · désactivée" : ext && ext.fond === "toujours" ? "Lecture de fond · toujours" : `Lecture de fond · ${(ext && ext.fondDebut) || "19:00"} – ${(ext && ext.fondFin) || "07:00"}`, "Fiches MMTE et GUCE de tous les véhicules jamais lus et copie de la page Châssis, jusqu'à ce que tout soit lu ; les synchronisations de " + h1 + " et " + h2 + " passent en priorité, puis la lecture reprend", "fond"],
             [`Dimanche ${h1}`, "Contrôle complet de chaque parc avec la copie de son registre MMTE (historique des contrôles)", "dimanche"]].map(([t, x, k]) => { const r = runs.find((y) => y.kind === k || (k === "dimanche" && y.kind === "complete" && new Date(y.started_at).getDay() === 0)); return <div key={k} className="grid grid-cols-[130px,1fr,130px] gap-2 py-2 border-b border-slate-100 text-sm"><b className="text-[#0B1F38]">{t}</b><div className="text-slate-700">{x}</div><div className="text-xs text-slate-500">{r ? <><i className={`inline-block w-2.5 h-2.5 rounded-full mr-1 ${tone(r.status)}`} />{stkSyncWhen(r.started_at)}</> : "—"}</div></div>; })}
+          {choix && <StkSyncDuree d={d} onClose={() => setChoix(false)} onGo={(duree) => { setChoix(false); op("sync_now", { kind: "manuel", duree }); }} running={running} />}
           <div className="text-xs text-slate-500 mt-2">Si le poste était éteint ou hors VPN à l'heure prévue, la synchronisation se fait dès qu'il revient (rattrapage). File d'attente : {Object.entries(d.file.par).map(([k, n]) => `${n} ${reasonL[k] || k}`).join(" · ") || "vide"}.</div>
         </StkCard>
         <StkCard className="p-4">
@@ -171,4 +178,71 @@ function StkSyncScreen() {
       </div>
     </div>}
   </>;
+}
+
+// ---- 6.33 : durée de synchronisation, avancement en direct, arrêt, lecture de fond ----
+function stkSyncReste(d) {
+  const cov = (d && d.couverture) || {}, c = (d && d.copie) || {}, av = c.avancement || {};
+  const fiches = Math.max(0, Number(cov.presents || 0) - Number(cov.mmte || 0));
+  const pages = av.complete_at && av.v === 2 ? 0 : Math.max(0, Number(av.pages || 9200) - Number(av.next || 1) + 1);
+  return { fiches, pages, heures: Math.round((fiches * 7 + pages * 8) / 3600) };
+}
+function StkSyncDuree({ d, onClose, onGo, running }) {
+  const [v, setV] = useState("60");
+  const [hh, setHh] = useState(""), [mn, setMn] = useState(""), [jusqua, setJusqua] = useState("");
+  const r = stkSyncReste(d);
+  const opts = [["30", "30 min"], ["60", "1 h"], ["120", "2 h"], ["240", "4 h"], ["tout", "Jusqu'à ce que tout soit lu"], ["sansfin", "Sans fin, jusqu'à ce que je l'arrête"]];
+  // 6.33 : durée libre (heures et minutes) ou heure de fin
+  const dureeLibre = (Number(hh) || 0) * 60 + (Number(mn) || 0);
+  const minJusqua = (() => { if (!/^\d{2}:\d{2}$/.test(jusqua)) return 0; const [h, m] = jusqua.split(":").map(Number); const t = new Date(); t.setHours(h, m, 0, 0); if (t <= new Date()) t.setDate(t.getDate() + 1); return Math.round((t - new Date()) / 60000); })();
+  const fmtMin = (x) => x >= 60 ? `${Math.floor(x / 60)} h${x % 60 ? " " + String(x % 60).padStart(2, "0") : ""}` : `${x} min`;
+  const val = v === "libre" ? (dureeLibre > 0 ? String(Math.min(dureeLibre, 1440)) : "") : v === "jusqua" ? (minJusqua > 0 ? String(minJusqua) : "") : v;
+  const label = v === "tout" ? "Lancer jusqu'à ce que tout soit lu" : v === "sansfin" ? "Lancer sans fin" : v === "jusqua" ? (val ? `Lancer jusqu'à ${jusqua} (${fmtMin(+val)})` : "Indiquez l'heure de fin") : v === "libre" ? (val ? `Lancer pour ${fmtMin(+val)}` : "Indiquez la durée") : `Lancer pour ${opts.find((o) => o[0] === v)[1]}`;
+  return <StkModal title="Synchroniser maintenant" onClose={onClose} footer={<><StkBtn small onClick={onClose}>Annuler</StkBtn><StkBtn small kind="primary" onClick={() => val && onGo(val)} disabled={!val} data-testid="sync-go">{label}</StkBtn></>}>
+    <div className="space-y-3" data-testid="sync-duree">
+      <div className="text-sm text-slate-600">CVQ des PTU, registres et tableau de bord MMTE, puis lecture des fiches MMTE et GUCE (châssis demandés d'abord, puis tous les véhicules jamais lus) et copie de la page Châssis, pendant :</div>
+      <div className="grid grid-cols-3 gap-2">{opts.map(([k, l], i) => <button key={k} type="button" onClick={() => setV(k)} className={`rounded-xl border px-3 py-2 text-sm ${i >= 4 ? "col-span-3 md:col-span-" + (i === 4 ? "2" : "1") : ""} ${v === k ? "border-[#1B4F8C] bg-[#EAF1FA] text-[#0B1F38] font-bold ring-1 ring-[#1B4F8C]" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`} data-testid={`duree-${k}`}>{l}</button>)}</div>
+      <div className={`rounded-xl border px-3 py-2 text-sm flex flex-wrap items-center gap-2 ${v === "libre" ? "border-[#1B4F8C] bg-[#EAF1FA] ring-1 ring-[#1B4F8C]" : "border-slate-300"}`} onClick={() => setV("libre")} data-testid="duree-libre">
+        <span className="font-semibold text-[#0B1F38]">Autre durée :</span>
+        <input type="number" min="0" max="24" value={hh} onChange={(e) => { setHh(e.target.value); setV("libre"); }} className={`${stkInput} !w-[70px]`} placeholder="0" /> h
+        <input type="number" min="0" max="59" step="5" value={mn} onChange={(e) => { setMn(e.target.value); setV("libre"); }} className={`${stkInput} !w-[70px]`} placeholder="45" /> min
+      </div>
+      <div className={`rounded-xl border px-3 py-2 text-sm flex flex-wrap items-center gap-2 ${v === "jusqua" ? "border-[#1B4F8C] bg-[#EAF1FA] ring-1 ring-[#1B4F8C]" : "border-slate-300"}`} onClick={() => setV("jusqua")} data-testid="duree-jusqua">
+        <span className="font-semibold text-[#0B1F38]">Jusqu'à :</span>
+        <input type="time" value={jusqua} onChange={(e) => { setJusqua(e.target.value); setV("jusqua"); }} className={`${stkInput} !w-[120px]`} />
+        {v === "jusqua" && minJusqua > 0 && <span className="text-xs text-slate-500">soit {fmtMin(minJusqua)}{minJusqua > 1440 ? " (24 h au plus)" : ""}</span>}
+      </div>
+      <div className="text-xs text-slate-500">Reste à lire : environ {r.fiches.toLocaleString("fr-FR")} fiches et {r.pages.toLocaleString("fr-FR")} pages de copie, soit environ {r.heures} h de lecture. Vous pouvez arrêter à tout moment ; la lecture suivante reprend là où elle s'est arrêtée.</div>
+      {running && <StkMsg tone="info">Une synchronisation est en cours : elle s'arrête à la fin de la fiche en cours, puis celle-ci démarre.</StkMsg>}
+    </div>
+  </StkModal>;
+}
+function StkSyncEnCours({ run, d, onStop, busy }) {
+  const cov = (d && d.couverture) || {}, c = (d && d.copie) || {}, av = c.avancement || {};
+  const m = run.mode || {};
+  const pf = cov.presents ? Math.min(100, Math.round((100 * (cov.mmte || 0)) / cov.presents)) : 0;
+  const pages = Number(av.pages || 0), pc = pages ? Math.min(100, Math.round((100 * (Number(av.next || 1) - 1)) / pages)) : 0;
+  const reste = m.type === "duree" && m.fin ? Math.max(0, Math.round((m.fin - Date.now()) / 60000)) : null;
+  const titre = { duree: `reste ${reste != null ? (reste >= 60 ? `${Math.floor(reste / 60)} h ${String(reste % 60).padStart(2, "0")}` : `${reste} min`) : "…"}${m.minutes ? ` sur ${m.minutes >= 60 ? `${Math.floor(m.minutes / 60)} h${m.minutes % 60 ? " " + String(m.minutes % 60).padStart(2, "0") : ""}` : m.minutes + " min"}` : ""}`, tout: "jusqu'à ce que tout soit lu", sansfin: "sans fin, jusqu'à l'arrêt", fenetre: "lecture de fond (plage horaire)" }[m.type] || "";
+  const bar = (p, col) => <div className="h-2 rounded bg-slate-100"><div className="h-2 rounded" style={{ width: `${p}%`, background: col }} /></div>;
+  return <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-2" data-testid="sync-encours">
+    <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /><b className="text-[#0B1F38] flex-1">Synchronisation en cours{run.kind === "fond" ? " (lecture de fond)" : ""}</b><span className="text-xs text-slate-500">{titre}</span></div>
+    <div className="grid md:grid-cols-2 gap-3">
+      <div><div className="text-xs text-slate-500 mb-1">Fiches MMTE · {Number(cov.mmte || 0).toLocaleString("fr-FR")} / {Number(cov.presents || 0).toLocaleString("fr-FR")} véhicules</div>{bar(pf, "#534AB7")}<div className="text-[11px] text-slate-400 mt-0.5">{run.done} fiche(s) lue(s) depuis le début</div></div>
+      <div><div className="text-xs text-slate-500 mb-1">Copie de la page Châssis · page {Number(av.next || 1).toLocaleString("fr-FR")}{pages ? ` / ${pages.toLocaleString("fr-FR")}` : ""}</div>{bar(av.complete_at && av.v === 2 ? 100 : pc, "#1D9E75")}<div className="text-[11px] text-slate-400 mt-0.5">{Number(c.chassis || 0).toLocaleString("fr-FR")} châssis copiés</div></div>
+    </div>
+    <div className="flex items-center gap-2"><span className="text-xs text-slate-600 flex-1 truncate">En ce moment : {run.step}</span>
+      {run.interrompre === "stop" ? <span className="text-xs font-bold text-rose-700">Arrêt demandé…</span> : <StkBtn small kind="danger" onClick={onStop} disabled={!!busy} data-testid="sync-stop">■ Arrêter</StkBtn>}</div>
+  </div>;
+}
+function StkSyncFond({ ext, onSave }) {
+  const [f, setF] = useState({ fond: ext.fond || "nuit", debut: ext.fondDebut || "19:00", fin: ext.fondFin || "07:00" });
+  const dirty = f.fond !== (ext.fond || "nuit") || f.debut !== (ext.fondDebut || "19:00") || f.fin !== (ext.fondFin || "07:00");
+  return <div className="flex flex-wrap items-end gap-2 text-sm" data-testid="sync-fond">
+    <span className="font-semibold text-[#0B1F38] mr-1 self-center">Lecture de fond :</span>
+    <select value={f.fond} onChange={(e) => setF({ ...f, fond: e.target.value })} className={`${stkInput} !w-auto`}><option value="nuit">la nuit (plage horaire)</option><option value="toujours">toujours, jusqu'à ce que tout soit lu</option><option value="off">désactivée</option></select>
+    {f.fond === "nuit" && <><span className="self-center text-slate-500">de</span><input type="time" value={f.debut} onChange={(e) => setF({ ...f, debut: e.target.value })} className={`${stkInput} !w-[130px]`} /><span className="self-center text-slate-500">à</span><input type="time" value={f.fin} onChange={(e) => setF({ ...f, fin: e.target.value })} className={`${stkInput} !w-[130px]`} /></>}
+    {dirty && <StkBtn small kind="primary" onClick={() => onSave(f)}>Enregistrer</StkBtn>}
+    {ext.toutLu && <span className="self-center text-xs text-emerald-700">tout lu le {stkFmt(ext.toutLu)}</span>}
+  </div>;
 }
