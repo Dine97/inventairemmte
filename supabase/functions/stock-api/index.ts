@@ -1555,10 +1555,12 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
   // ---- Recherche technique ----
   async specs_enrich(p, who) {
     agentOnly(who);
-    return await specsEnrich(Math.min(Number(p.max) || 200, 400));
+    const r = await specsEnrich(Math.min(Number(p.max) || 200, 400));
+    await cacheVider("specs:");
+    return r;
   },
   async specs_overview() {
-    return await cached("specs:overview", 600, async () => must(await sb.rpc("stock_specs_overview")));
+    return await cached("specs:overview", 6 * 3600, async () => must(await sb.rpc("stock_specs_overview")));
   },
   async specs_search(p) {
     const arr = (x: unknown) => (Array.isArray(x) ? x.filter((y) => y != null && y !== "") : []);
