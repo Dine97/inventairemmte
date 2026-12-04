@@ -156,7 +156,18 @@ async function settingsMap() {
   rows.forEach((r) => (m[r.key] = r.value));
   return m;
 }
+// 6.44.2 : résultats lourds gardés quelques dizaines de secondes (moins de charge sur la base)
+async function cached(key: string, ttl: number, fn: () => Promise<any>) {
+  try { const r = await sb.from("stock_cache").select("val,at").eq("key", key).maybeSingle(); if (r.data && Date.now() - Date.parse(r.data.at) < ttl * 1000) return r.data.val; } catch (_e) { /* cache indisponible */ }
+  const v = await fn();
+  try { await sb.from("stock_cache").upsert({ key, val: v, at: new Date().toISOString() }); } catch (_e) { /* idem */ }
+  return v;
+}
+async function cacheVider(prefix: string) { try { await sb.from("stock_cache").delete().like("key", prefix + "%"); } catch (_e) { /* idem */ } }
 async function dashboard(ref?: string) {
+  return await cached("dash:" + (ref || today()), 60, () => dashboardCalc(ref));
+}
+async function dashboardCalc(ref?: string) {
   const s = await settingsMap();
   return must(await sb.rpc("stock_dashboard", { p_ref: ref || today(), p_duree: Number(s.duree_sejour) || 365, p_seuil: Number(s.seuil_alerte) || 30, p_mmte: s.source_depot === "mmte" }));
 }
@@ -526,14 +537,11 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     const runs = must(await sb.from("sync_runs").select("id,poste,kind,version,started_at,ended_at,status,summary,log").order("started_at", { ascending: false }).limit(15));
     const keys = must(await sb.from("sync_keys").select("id,poste,created_by,created_at,last_seen").is("revoked_at", null));
     // 6.37 : nombres exacts (la lecture de lignes était limitée à 1 000 par le serveur)
-    const par: Record<string, number> = {};
-    for (const reason of ["recherche", "import", "cvq", "manuel", "fiche", "mouvement", "rattrapage"]) { const { count } = await sb.from("sync_queue").select("chassis", { count: "exact", head: true }).is("done_at", null).eq("reason", reason); if (count) par[reason] = count; }
-    const { count: qTotal } = await sb.from("sync_queue").select("chassis", { count: "exact", head: true }).is("done_at", null);
-    const reste = (qTotal || 0) - Object.values(par).reduce((a, b) => a + b, 0); if (reste > 0) par.autres = reste;
-    const cov = must(await sb.rpc("stock_sync_couverture")) as any;
+    // 6.44.2 : un seul calcul, gardé 45 s (l'écran interroge souvent pendant une synchronisation)
+    const cp = await cached("sync:compteurs", 45, async () => must(await sb.rpc("stock_sync_compteurs")));
+    const qTotal = Number(cp.file && cp.file.total) || 0, par = (cp.file && cp.file.par) || {}, cov = cp.couverture || {};
     const prog = must(await sb.from("sync_progress").select("key,value,at").in("key", ["chassis"])) as any[];
-    const { count: copie } = await sb.from("mmte_chassis").select("chassis", { count: "exact", head: true });
-    const { count: regl } = await sb.from("mmte_registre_lignes").select("chassis", { count: "exact", head: true });
+    const copie = Number(cp.copie) || 0, regl = Number(cp.registres) || 0;
     return { runs, keys, file: { total: qTotal || 0, par }, couverture: cov, copie: { chassis: copie || 0, registres: regl || 0, avancement: (prog.find((x) => x.key === "chassis") || {}).value || null } };
   },
   // 6.38 : fiches MMTE / GUCE déjà lues (toutes sources) pour une liste de châssis — affichées sur tous les appareils
@@ -745,6 +753,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     // 6.26 : nouveaux châssis de l'import lus dans MMTE et le GUCE par le poste synchroniseur
     try { await sb.rpc("sync_enqueue_new", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "")).filter(Boolean).slice(0, 6000), p_reason: "import", p_prio: 5, p_by: who.name }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
     // 6.39 : sorties et transferts déclarés par le parc → fiches MMTE et GUCE relues pour confirmer
+    await cacheVider("dash:");
     try { await sb.rpc("stock_mouvements_import", { p_import: res.import_id }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
     try { await sb.rpc("stock_ptu_resoudre", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "")).filter((c: string) => c.length >= 6).slice(0, 8000) }); } catch (_e) { /* idem */ }
     await recaleDates(null);
@@ -1549,7 +1558,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     return await specsEnrich(Math.min(Number(p.max) || 200, 400));
   },
   async specs_overview() {
-    return must(await sb.rpc("stock_specs_overview"));
+    return await cached("specs:overview", 600, async () => must(await sb.rpc("stock_specs_overview")));
   },
   async specs_search(p) {
     const arr = (x: unknown) => (Array.isArray(x) ? x.filter((y) => y != null && y !== "") : []);

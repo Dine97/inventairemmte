@@ -104,7 +104,7 @@ function StkSyncScreen() {
   const load = () => stkCall("sync_status", {}).then(setD).catch((e) => setErr(stkErrText(e)));
   const loadExt = () => ok16 && stkBcrCall("sync_state", {}, 10000).then(setExt).catch(() => setExt(null));
   const running = !!(ext && ext.running);
-  useEffect(() => { load(); loadExt(); const t = setInterval(() => { load(); loadExt(); }, running ? 6000 : 20000); return () => clearInterval(t); }, [ok16, running]);
+  useEffect(() => { load(); loadExt(); const t = setInterval(() => { if (document.visibilityState !== "visible") return; load(); loadExt(); }, running ? 15000 : 60000); return () => clearInterval(t); }, [ok16, running]);
   const [choix, setChoix] = useState(false);
   // 6.33.1 : message à la fin ou à l'arrêt d'une synchronisation suivie depuis cet écran
   const prevRun = useRef(null);
