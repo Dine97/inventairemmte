@@ -146,7 +146,7 @@ function StkField({ label, children, hint, className }) {
 }
 const stkInput = "w-full border-2 border-slate-200 rounded-lg px-3 py-2 text-sm";
 function StkKpi({ label, value, tone, sub, onClick }) {
-  const T = { navy: "text-[#123A66]", green: "text-emerald-700", amber: "text-amber-700", rose: "text-rose-700", red: "text-rose-700", violet: "text-[#3C3489]", slate: "text-slate-700" };
+  const T = { navy: "text-[#123A66]", green: "text-emerald-700", amber: "text-amber-700", rose: "text-rose-700", red: "text-rose-700", violet: "text-[#3C3489]", sky: "text-sky-700", slate: "text-slate-700" };
   return <button type="button" onClick={onClick} disabled={!onClick} className="text-left bg-white rounded-2xl border border-slate-200 shadow-sm px-4 py-3 disabled:cursor-default">
     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
     <div className={`font-plex-mono text-2xl font-bold mt-1 ${T[tone] || T.navy}`}>{(value || 0).toLocaleString("fr-FR")}</div>

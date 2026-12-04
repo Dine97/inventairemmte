@@ -97,6 +97,11 @@ function stkFriseEvents(d, C) {
     else add({ date: r.date, heure: r.heure, src: "sejour", titre: `Au ${nom} depuis ${stkDiff(r.date, today)} jours`, details: `Depuis le constat de réception du ${dh(r)}` });
     if (fin && !suiv && fin !== suiv) sortie = { date: fin.date, heure: fin.heure, source: "MMTE" };
   });
+  // 6.43 : au PTU avec demande validée → en attente de transfert (formalités faites, toujours au PTU)
+  (d.stays || []).filter((x) => !x.exit_date && stkIsPtu(C, x.parc_id)).forEach((x) => {
+    const e = (d.ptu_etats || []).find((y) => y.ptu_id === x.parc_id);
+    if (e && e.demande_at) add({ date: e.demande_at, src: "sejour", titre: `En attente de transfert depuis ${stkDiff(e.demande_at, today)} jours`, details: `Demande validée le ${stkFmt(e.demande_at)} : formalités faites, véhicule toujours au PTU ${x.parc} (en attente du constat d'enlèvement)` });
+  });
   if (!recs.length) { // pas de constat de réception dans MMTE : d'après le fichier du parc
     const cur = (d.stays || []).find((x) => !x.exit_date && !stkIsPtu(C, x.parc_id));
     if (cur && cur.entry_date) add({ date: cur.entry_date, src: "sejour", titre: `Au ${cur.parc} depuis ${stkDiff(cur.entry_date, today)} jours`, details: `D'après le fichier du parc (entrée du ${stkFmt(cur.entry_date)}) · pas de constat de réception dans MMTE` });

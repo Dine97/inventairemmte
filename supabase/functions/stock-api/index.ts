@@ -409,6 +409,8 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
       }
     }
     await recaleDates(res.map((r: any) => String(r.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "")).filter((c: string) => c.length >= 6));
+    // 6.43 : constats d'enlèvement / de réception lus → sortie du PTU sur preuve
+    try { const lus = res.filter((r: any) => r.mmte && r.mmte.etat === "trouve").map((r: any) => String(r.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "")); if (lus.length) await sb.rpc("stock_ptu_resoudre", { p_chassis: lus }); } catch (_e) { /* sans effet sur la lecture */ }
     return { ok: true, mmte, guce, completes };
   },
   // 6.27 : chiffres du tableau de bord MMTE et liste des manifestes MMTE (poste synchroniseur)
@@ -485,6 +487,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     const rows = (Array.isArray(p.rows) ? p.rows : []).slice(0, 3000).map((r: any) => ({ chassis: cutS(r && r.chassis, 60), bl: cutS(r && r.bl, 40), enreg: cutS(r && r.enreg, 40), depot: cutS(r && r.depot, 40), jours: cutS(r && r.jours, 10), prorogation: cutS(r && r.prorogation, 20), besc: cutS(r && r.besc, 30), statut: cutS(r && r.statut, 40) }));
     const out = must(await sb.rpc("stock_mmte_registre_copie", { p_company: cutS(p.company_id, 40), p_token: String(p.token), p_rows: rows, p_fin: !!p.fin }));
     await recaleDates(rows.map((r: any) => String(r.chassis || "").toUpperCase()).filter((c: string) => c.length >= 6));
+    try { await sb.rpc("stock_ptu_resoudre", { p_chassis: rows.map((r: any) => String(r.chassis || "").toUpperCase().replace(/^NON-D[ÉE]BARQU[ÉE]-/, "").replace(/[\s\-\.\/_*]/g, "")).filter((c: string) => c.length >= 6) }); } catch (_e) { /* sans effet */ }
     return out;
   },
   async mmte_registre_copie(p, who: any) {
@@ -688,7 +691,8 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     // parcs dont le registre MMTE est recopié en entier (pour dire « non vu dans MMTE » sans se tromper)
     const progs = must(await sb.from("sync_progress").select("key").like("key", "reg:%")) as any[];
     const copies = progs.length ? (must(await sb.from("mmte_registres").select("parc_id").in("company_id", progs.map((x) => x.key.slice(4))).not("parc_id", "is", null)) as any[]).map((x) => x.parc_id) : [];
-    return { vehicle: v, parc, stays, imports, history: hist, fiche, copie, registres, parcs_copies: copies };
+    const ptu_etats = must(await sb.from("ptu_etats").select("ptu_id,demande_at,enleve_at,enleve_par,recu_at,recu_par").eq("vehicle_id", v.id));
+    return { vehicle: v, parc, stays, imports, history: hist, fiche, copie, registres, parcs_copies: copies, ptu_etats };
   },
 
   async templates(p) {
@@ -742,6 +746,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     try { await sb.rpc("sync_enqueue_new", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "")).filter(Boolean).slice(0, 6000), p_reason: "import", p_prio: 5, p_by: who.name }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
     // 6.39 : sorties et transferts déclarés par le parc → fiches MMTE et GUCE relues pour confirmer
     try { await sb.rpc("stock_mouvements_import", { p_import: res.import_id }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
+    try { await sb.rpc("stock_ptu_resoudre", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "")).filter((c: string) => c.length >= 6).slice(0, 8000) }); } catch (_e) { /* idem */ }
     await recaleDates(null);
     await audit(who, "import", "import", res.import_id, `${p.parc_name} — stock du ${p.stock_date} — ${p.file_name || ""} : ${res.nb_chassis} châssis, ${res.entrees} entrées, ${res.sorties} sorties, ${res.transferts} transferts`);
     return res;

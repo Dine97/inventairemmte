@@ -441,11 +441,22 @@ function StkAgrAlert() {
 
 // ---------- Parcs tampon uniques (PTU) ----------
 const STK_DEVENIR = {
-  au_ptu: { label: "Encore au PTU", tone: "bg-amber-50 text-amber-900 border-amber-300" },
+  au_ptu: { label: "Au PTU", tone: "bg-amber-50 text-amber-900 border-amber-300" },
+  attente: { label: "En attente de transfert", tone: "bg-[#EEEDFE] text-[#3C3489] border-[#AFA9EC]" },
+  enleve_ptu: { label: "Enlevé du PTU", tone: "bg-sky-50 text-sky-800 border-sky-200" },
   en_parc: { label: "Parti en parc", tone: "bg-emerald-50 text-emerald-800 border-emerald-200" },
-  enleve: { label: "Enlèvement direct", tone: "bg-sky-50 text-sky-800 border-sky-200" },
+  enleve: { label: "Enlèvement direct du PTU", tone: "bg-slate-100 text-slate-700 border-slate-300" },
   inconnu: { label: "À vérifier", tone: "bg-slate-100 text-slate-600 border-slate-300" }
 };
+// 6.43 : date et détail de chaque devenir (preuve MMTE)
+function stkDevenirDetail(r) {
+  if (r.devenir === "attente") return `demande validée le ${stkFmt(r.demande_at) || "?"} · toujours au PTU`;
+  if (r.devenir === "au_ptu") return `au PTU depuis le ${stkFmt(r.entree_ptu)}`;
+  if (r.devenir === "enleve_ptu") return `constat d'enlèvement du ${stkFmt(r.enleve_at || r.sortie_ptu)} · réception au parc pas encore constatée`;
+  if (r.devenir === "en_parc") return [r.parc && `reçu au ${r.parc}`, r.recu_at ? `le ${stkFmt(r.recu_at)}` : r.sortie_ptu && `le ${stkFmt(r.sortie_ptu)}`].filter(Boolean).join(" ");
+  if (r.devenir === "enleve") return r.sortie_ptu ? `le ${stkFmt(r.sortie_ptu)}` : "";
+  return "";
+}
 function StkPtuCard() {
   const C = React.useContext(StkCtx);
   const ptus = (C.parcsMeta || []).filter((m) => m.type === "ptu");
@@ -487,10 +498,10 @@ function StkPtu({ ptuId: fixed }) {
   const rang = {}; const manRecents = manAll.filter((m) => (rang[m.ptu_id] = (rang[m.ptu_id] || 0) + 1) <= STK_PTU_DERNIERS);
   const man = anciens ? manAll : manRecents;
   const nbAnciens = manAll.length - manRecents.length, auPtuAnciens = manAll.filter((m) => !manRecents.includes(m)).reduce((n, m) => n + (m.au_ptu || 0), 0);
-  const sum = man.reduce((a, m) => ({ n: a.n + (m.manifeste_mmte != null ? m.manifeste_mmte : m.manifestes), v: a.v + (m.vus_a_quai != null ? m.vus_a_quai : m.manifestes), x: a.x + (m.ecart || 0), p: a.p + m.en_parc, e: a.e + m.enleves, r: a.r + m.au_ptu }), { n: 0, v: 0, x: 0, p: 0, e: 0, r: 0 });
+  const sum = man.reduce((a, m) => ({ n: a.n + (m.manifeste_mmte != null ? m.manifeste_mmte : m.manifestes), v: a.v + (m.vus_a_quai != null ? m.vus_a_quai : m.manifestes), x: a.x + (m.ecart || 0), p: a.p + m.en_parc, e: a.e + m.enleves, r: a.r + m.au_ptu, t: a.t + (m.attente || 0), l: a.l + (m.enleves_ptu || 0) }), { n: 0, v: 0, x: 0, p: 0, e: 0, r: 0, t: 0, l: 0 });
   const [liste, setListe] = useState(null); // 6.29 : liste VAQ ou Écart (tous les manifestes affichés)
   const showLate = async () => {
-    try { const r = await stkCall("ptu_vehicules", { ptu_id: ptu || null }); setLate(r.filter((x) => x.devenir === "au_ptu" && x.jours > X.ptuDelai).filter((x) => !ptu || true)); }
+    try { const r = await stkCall("ptu_vehicules", { ptu_id: ptu || null }); setLate(r.filter((x) => ["au_ptu", "attente"].includes(x.devenir) && x.jours > X.ptuDelai).filter((x) => !ptu || true)); }
     catch (e) { setErr(stkErrText(e)); }
   };
   const after = () => { load(); C.reloadDash(); };
@@ -508,13 +519,15 @@ function StkPtu({ ptuId: fixed }) {
     {!d ? <StkLoading /> : <>
       {!fixed && ptus.length > 1 && <StkTabs tabs={[{ key: "", label: "Tous les PTU" }, ...ptus.map((p) => ({ key: String(p.id), label: p.name, count: (C.dashAll.find((x) => x.parc_id === p.id) || {}).presents != null ? +(C.dashAll.find((x) => x.parc_id === p.id) || {}).presents : null }))]} value={String(ptu)} onChange={setPtu} />}
       {!ptus.length && <StkMsg tone="warn">Aucun parc n'est déclaré comme PTU. Un administrateur peut le faire dans la carte d'identité du parc (Type : parc tampon unique).</StkMsg>}
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
         <StkKpi label="Véhicules manifestés" value={sum.n} />
         <StkKpi label="VAQ (vus à quai)" value={sum.v} tone="violet" onClick={() => setListe({ kind: "vaq" })} />
         <StkKpi label="Écart" value={sum.x} tone={sum.x ? "red" : "slate"} onClick={() => setListe({ kind: "ecart" })} />
-        <StkKpi label="Partis en parc" value={sum.p} tone="green" />
-        <StkKpi label="Enlèvement direct" value={sum.e} tone="slate" />
-        <StkKpi label="Encore au PTU" value={sum.r} tone="amber" sub={`alerte au-delà de ${X.ptuDelai} j`} onClick={showLate} />
+        <StkKpi label="Encore au PTU" value={sum.r} tone="amber" sub={`dont ${sum.t} en attente de transfert · alerte au-delà de ${X.ptuDelai} j`} onClick={showLate} />
+        <StkKpi label="En attente de transfert" value={sum.t} tone="violet" sub="demande validée" />
+        <StkKpi label="Enlevés du PTU" value={sum.l} tone="sky" sub="réception pas encore constatée" />
+        <StkKpi label="Partis en parc" value={sum.p} tone="green" sub="reçus au parc" />
+        <StkKpi label="Enlèvement direct du PTU" value={sum.e} tone="slate" />
       </div>
       <StkCard className="p-4 md:p-5">
         <div className="flex flex-wrap items-center gap-2 mb-3"><div className="font-bold text-[#0B1F38] text-lg flex-1">{anciens ? "Tous les manifestes" : `${STK_PTU_DERNIERS} derniers manifestes${ptu ? "" : " par PTU"}`}</div>
@@ -527,8 +540,10 @@ function StkPtu({ ptuId: fixed }) {
           { key: "manifestes", label: "Manifestés", sort: (r) => (r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes), render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setOpen({ ...r, vue: "tous" }); }} className="font-plex-mono text-[#0B1F38] underline decoration-dotted" title="Voir tous les véhicules manifestés">{r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes}</button> },
           { key: "vus_a_quai", label: "VAQ", sort: (r) => (r.vus_a_quai == null ? -1 : r.vus_a_quai), render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setOpen({ ...r, vue: "vaq" }); }} className="font-plex-mono font-bold text-[#3C3489] underline decoration-dotted" title="Voir les véhicules vus à quai">{r.vus_a_quai != null ? r.vus_a_quai : r.manifestes}</button> },
           { key: "ecart", label: "Écart", sort: (r) => (r.ecart == null ? -1 : r.ecart), render: (r) => r.ecart ? <button type="button" onClick={(e) => { e.stopPropagation(); setOpen({ ...r, vue: "ecart" }); }} className="font-plex-mono text-rose-700 font-bold underline decoration-dotted" title="Voir les véhicules manifestés non vus à quai">{r.ecart}</button> : <span className="font-plex-mono text-slate-400">{r.ecart != null ? 0 : "—"}</span> },
+          { key: "attente", label: "En attente", render: (r) => <span className="font-plex-mono text-[#3C3489]">{r.attente || 0}</span> },
+          { key: "enleves_ptu", label: "Enlevés du PTU", render: (r) => <span className="font-plex-mono text-sky-700">{r.enleves_ptu || 0}</span> },
           { key: "en_parc", label: "En parc", render: (r) => <span className="font-plex-mono text-emerald-700">{r.en_parc}</span> },
-          { key: "enleves", label: "Enlevés", render: (r) => <span className="font-plex-mono text-sky-700">{r.enleves}</span> },
+          { key: "enleves", label: "Enl. direct", render: (r) => <span className="font-plex-mono text-slate-600">{r.enleves}</span> },
           { key: "au_ptu", label: "Encore au PTU", render: (r) => <span className={`font-plex-mono font-bold ${r.au_ptu && r.au_ptu_depuis_max > X.ptuDelai ? "text-rose-700" : r.au_ptu ? "text-amber-700" : "text-slate-400"}`}>{r.au_ptu}{r.au_ptu && r.au_ptu_depuis_max > X.ptuDelai ? ` (jusqu'à ${r.au_ptu_depuis_max} j)` : ""}</span> }
         ]} />
       </StkCard>
@@ -549,7 +564,7 @@ function StkPtuVehList({ rows, name }) {
   const counts = {}; rows.forEach((r) => (counts[r.devenir] = (counts[r.devenir] || 0) + 1));
   const list = stkFilterRows(rows.filter((r) => !dev || r.devenir === dev), q);
   const cols = [{ h: "Châssis", k: "chassis", w: 22 }, { h: "Marque", k: "marque" }, { h: "Modèle", k: "modele" }, { h: "Manifeste", k: "numero_manifeste" }, { h: "Navire", k: "navire", w: 20 }, { h: "BL", k: "bl" }, { h: "Importateur", k: "importateur", w: 22 },
-    { h: "Arrivée au PTU", x: (r) => stkFmt(r.entree_ptu) }, { h: "Devenir", x: (r) => STK_DEVENIR[r.devenir].label, w: 16 }, { h: "Parc", k: "parc", w: 18 }, { h: "Date de sortie du PTU", x: (r) => stkFmt(r.sortie_ptu) }, { h: "Jours au PTU", k: "jours", w: 8 }, { h: "N° déclaration", k: "justif_numero" }];
+    { h: "Arrivée au PTU", x: (r) => stkFmt(r.entree_ptu) }, { h: "Devenir", x: (r) => (STK_DEVENIR[r.devenir] || STK_DEVENIR.inconnu).label, w: 20 }, { h: "Détail", x: stkDevenirDetail, w: 36 }, { h: "Parc", k: "parc", w: 18 }, { h: "Date de sortie du PTU", x: (r) => stkFmt(r.sortie_ptu) }, { h: "Jours au PTU", k: "jours", w: 8 }, { h: "N° déclaration", k: "justif_numero" }];
   const exp = (k) => { const meta = [`Édité le ${stkFmt(stkToday())}`]; if (k === "x") stkExportXlsx(name, name.replace(/_/g, " "), meta, cols, list); else stkPrintPdf(name.replace(/_/g, " "), meta, cols.filter((c) => !["BL", "Importateur", "Modèle"].includes(c.h)), list); };
   return <div className="space-y-3">
     <div className="flex flex-wrap gap-2">{Object.keys(STK_DEVENIR).filter((k) => counts[k]).map((k) => <button key={k} onClick={() => setDev(dev === k ? "" : k)} className={`px-3 py-1.5 rounded-lg text-sm font-bold border-2 ${dev === k ? "bg-[#123A66] text-white border-[#123A66]" : "bg-white text-slate-600 border-slate-200"}`}>{STK_DEVENIR[k].label} <span className="font-plex-mono">{counts[k]}</span></button>)}</div>
@@ -558,7 +573,7 @@ function StkPtuVehList({ rows, name }) {
       { key: "chassis", label: "Châssis", render: (r) => <span className="font-plex-mono font-bold text-[#1B4F8C] underline decoration-dotted whitespace-nowrap" title="Ouvrir la fiche et le parcours MMTE / GUCE">{r.chassis}</span> },
       { key: "veh", label: "Véhicule", sort: (r) => stkVeh(r), render: (r) => stkVeh(r) || "—" },
       { key: "bl", label: "BL", render: (r) => r.bl || "—" },
-      { key: "devenir", label: "Devenir", render: (r) => <span><StkBadge tone={STK_DEVENIR[r.devenir].tone}>{STK_DEVENIR[r.devenir].label}</StkBadge>{r.parc && <span className="block text-[11px] font-bold text-slate-600 mt-0.5">{r.parc}</span>}</span> },
+      { key: "devenir", label: "Devenir", render: (r) => { const D = STK_DEVENIR[r.devenir] || STK_DEVENIR.inconnu; return <span><StkBadge tone={D.tone}>{D.label}</StkBadge><span className="block text-[11px] text-slate-600 mt-0.5">{stkDevenirDetail(r)}</span></span>; } },
       { key: "sortie_ptu", label: "Sortie du PTU", render: (r) => stkFmt(r.sortie_ptu) || "—" },
       { key: "jours", label: "Jours au PTU", render: (r) => <span className="font-plex-mono">{r.jours}</span> }
     ]} />
@@ -636,7 +651,7 @@ function StkPtuManifestes({ manifesteId, vaq, name }) {
   if (err) return <StkMsg tone="err">{err}</StkMsg>;
   if (!ec) return <StkLoading />;
   const vus = new Set(vaq.map((r) => r.chassis));
-  const all = [...vaq.map((r) => ({ ...r, cvq: "vaq", stock: r.parc ? "Présent · " + r.parc : STK_DEVENIR[r.devenir] ? STK_DEVENIR[r.devenir].label : "" })),
+  const all = [...vaq.map((r) => ({ ...r, cvq: "vaq", stock: [(STK_DEVENIR[r.devenir] || STK_DEVENIR.inconnu).label, stkDevenirDetail(r)].filter(Boolean).join(" · ") })),
     ...ec.filter((r) => !vus.has(r.chassis)).map((r) => ({ ...r, cvq: "ecart", stock: r.parc ? "Présent · " + r.parc : r.vehicle_id ? "Connu, sans séjour en cours" : "Hors de nos stocks" }))];
   const list = stkFilterRows(all.filter((r) => !f || r.cvq === f), q);
   const cols = [{ h: "Châssis", k: "chassis", w: 22 }, { h: "CVQ", x: (r) => (r.cvq === "vaq" ? "Vu à quai" : "Écart"), w: 12 }, { h: "BL", k: "bl" }, { h: "Dans nos stocks", k: "stock", w: 26 }];
