@@ -524,7 +524,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     const keys = must(await sb.from("sync_keys").select("id,poste,created_by,created_at,last_seen").is("revoked_at", null));
     // 6.37 : nombres exacts (la lecture de lignes était limitée à 1 000 par le serveur)
     const par: Record<string, number> = {};
-    for (const reason of ["recherche", "import", "cvq", "manuel", "fiche", "rattrapage"]) { const { count } = await sb.from("sync_queue").select("chassis", { count: "exact", head: true }).is("done_at", null).eq("reason", reason); if (count) par[reason] = count; }
+    for (const reason of ["recherche", "import", "cvq", "manuel", "fiche", "mouvement", "rattrapage"]) { const { count } = await sb.from("sync_queue").select("chassis", { count: "exact", head: true }).is("done_at", null).eq("reason", reason); if (count) par[reason] = count; }
     const { count: qTotal } = await sb.from("sync_queue").select("chassis", { count: "exact", head: true }).is("done_at", null);
     const reste = (qTotal || 0) - Object.values(par).reduce((a, b) => a + b, 0); if (reste > 0) par.autres = reste;
     const cov = must(await sb.rpc("stock_sync_couverture")) as any;
@@ -556,6 +556,8 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     await can(who, "manifestes");
     const r = await ptuCvqRun(Array.isArray(p.items) ? p.items : [], { uid: who.uid, name: who.name + ((who as any).syncId ? "" : " (CVQ MMTE)") }, false);
     try { const ch = (Array.isArray(p.items) ? p.items : []).flatMap((m: any) => (Array.isArray(m && m.cvq) ? m.cvq : []).map((x: any) => String(x && x.chassis || ""))).filter((c: string) => c && !/^NON-D/i.test(c)); if (ch.length) await sb.rpc("sync_enqueue_new", { p_chassis: ch.slice(0, 6000), p_reason: "cvq", p_prio: 6, p_by: who.name }); } catch (_e) { /* sans effet sur le CVQ */ }
+    // 6.39 : une demande ou un enlèvement au CVQ = mouvement → fiches MMTE et GUCE relues sans attendre
+    try { const mv = (Array.isArray(p.items) ? p.items : []).flatMap((m: any) => [...(Array.isArray(m && m.demandes) ? m.demandes : []), ...(Array.isArray(m && m.enleves) ? m.enleves : [])]).map((c: any) => String(c || "").replace(/^NON-D[ÉE]BARQU[ÉE]-/i, "")).filter((c: string) => c.length >= 6); if (mv.length) await sb.rpc("stock_mouvements_enqueue", { p_chassis: mv.slice(0, 8000), p_by: "CVQ MMTE" }); } catch (_e) { /* sans effet sur le CVQ */ }
     await recaleDates((Array.isArray(p.items) ? p.items : []).flatMap((m: any) => (Array.isArray(m && m.cvq) ? m.cvq : []).map((x: any) => String(x && x.chassis || "").toUpperCase().replace(/^NON-D[ÉE]BARQU[ÉE]-/, "").replace(/[\s\-\.\/_*]/g, ""))).filter((c: string) => c.length >= 6));
     const n = r.reduce((a: any, x: any) => ({ e: a.e + (x.entrees || 0), d: a.d + (x.demandes || 0), s: a.s + (x.enleves || 0) }), { e: 0, d: 0, s: 0 });
     if (n.e + n.d + n.s) await audit(who, "ptu_cvq", "parc", null, `CVQ MMTE : ${r.length} manifeste(s), ${n.e} entrée(s), ${n.d} départ(s) avec demande, ${n.s} enlèvement(s) direct(s)`);
@@ -721,6 +723,8 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     }
     // 6.26 : nouveaux châssis de l'import lus dans MMTE et le GUCE par le poste synchroniseur
     try { await sb.rpc("sync_enqueue_new", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "")).filter(Boolean).slice(0, 6000), p_reason: "import", p_prio: 5, p_by: who.name }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
+    // 6.39 : sorties et transferts déclarés par le parc → fiches MMTE et GUCE relues pour confirmer
+    try { await sb.rpc("stock_mouvements_import", { p_import: res.import_id }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
     await recaleDates(null);
     await audit(who, "import", "import", res.import_id, `${p.parc_name} — stock du ${p.stock_date} — ${p.file_name || ""} : ${res.nb_chassis} châssis, ${res.entrees} entrées, ${res.sorties} sorties, ${res.transferts} transferts`);
     return res;

@@ -133,7 +133,7 @@ function StkSyncScreen() {
   const cov = (d && d.couverture) || {};
   const tone = (s) => (s === "ok" ? "bg-emerald-500" : s === "partielle" || s === "en_cours" ? "bg-amber-400" : "bg-rose-500");
   const kindL = { complete: "Complète", rapide: "Rapide", continu: "File d'attente", manuel: "Manuelle", dimanche: "Contrôles du dimanche", fond: "Lecture de fond" };
-  const reasonL = { recherche: "recherches", import: "imports", cvq: "CVQ", rattrapage: "rattrapage", manuel: "manuel" };
+  const reasonL = { recherche: "recherches", import: "imports", cvq: "CVQ", mouvement: "mouvements détectés", fiche: "fiches", rattrapage: "relecture de fond (7 j)", manuel: "manuel" };
   const kpi = (l, v, c, extra) => <div className={`rounded-2xl border bg-white px-4 py-3 ${extra || "border-[#E1EAF4]"}`}><div className="text-xs font-bold text-slate-500">{l}</div><div className={`font-plex-mono text-xl font-bold ${c || "text-[#0B1F38]"}`}>{v}</div></div>;
   return <>
     <StkPageHead title="Synchronisation MMTE et GUCE" sub="Lecture seule dans MMTE et le GUCE · les fiches lues sont enregistrées pour tous les ordinateurs et téléphones" />
