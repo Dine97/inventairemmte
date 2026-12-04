@@ -111,7 +111,7 @@ function StkQuickSearch({ big }) {
   const { go, openVehicle } = React.useContext(StkCtx);
   const [q, setQ] = useState("");
   const [scan, setScan] = useState(false);
-  const submit = (v) => { const t = String(v || q).trim(); if (!t) return; if (stkChassisComplet(t)) { stkRechLog("recherche", t, { kind: "texte", resume: "Fiche" }); openVehicle({ chassis: t, horsStock: true }); return; } go("search", { q: t }); };
+  const submit = (v) => { const t = String(v || q).trim(); if (!t) return; go("search", { q: t }); };
   return <div>
     <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="flex gap-2">
       <StkRecentes ecran="recherche" className="flex-1" onPick={(r) => go("search", r.kind === "filtres" && r.payload && r.payload.f ? r.payload.f : { q: r.q })}>
@@ -121,7 +121,7 @@ function StkQuickSearch({ big }) {
       <StkBtn kind="primary" type="submit">Rechercher</StkBtn>
       <StkBtn type="button" onClick={() => setScan(true)} title="Scanner un code-barres ou un QR code"><ScanLine size={18} /><span className="hidden sm:inline">Scanner</span></StkBtn>
     </form>
-    {scan && <CameraScanner knownMap={new Map()} onClose={() => setScan(false)} onDetect={(c) => { setScan(false); setQ(c); openVehicle({ chassis: c, horsStock: true }); }} />}
+    {scan && <CameraScanner knownMap={new Map()} onClose={() => setScan(false)} onDetect={(c) => { setScan(false); setQ(c); go("search", { q: c }); }} />}
   </div>;
 }
 
@@ -435,7 +435,7 @@ function StkSearch({ preset }) {
     </StkCard>
     {err && <StkMsg tone="err">{err}</StkMsg>}
     {rows && (() => { const c = stkNormChassis(lastQ); return c.length >= 11 && /\d/.test(c) && /[A-Z]/.test(c) ? <StkChassisLive key={c} chassis={c} row={rows.find((r) => r.chassis === c) || null} /> : null; })()}
-    {rows && (() => { const c = stkNormChassis(lastQ); return c.length >= 6 && /\d/.test(c) && !rows.some((r) => r.chassis === c) ? <StkUnknownChassis chassis={c} partial={rows.length} /> : null; })()}
+    {rows && (() => { const c = stkNormChassis(lastQ); return c.length >= 6 && /\d/.test(c) && !rows.some((r) => r.chassis === c) ? <StkUnknownChassis chassis={c} partial={rows.length} onOpen={stkChassisComplet(lastQ) ? () => openVehicle({ chassis: c, horsStock: true }) : null} /> : null; })()}
     {rows && <StkCard className="p-4 md:p-5">
       <div className="flex items-center gap-2 mb-3"><div className="font-bold text-[#0B1F38] flex-1">{rows.length.toLocaleString("fr-FR")} véhicule(s){rows.length >= 2000 ? " (2 000 premiers — affinez la recherche)" : ""}</div><StkExportBar disabled={!rows.length} onXlsx={() => exp("x")} onPdf={() => exp("p")} /></div>
       <StkTable columns={cols} rows={rows} rowKey={(r) => r.id} onRow={(r) => openVehicle({ id: r.id })} empty="Aucun véhicule ne correspond." />
