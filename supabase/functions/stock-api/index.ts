@@ -533,6 +533,16 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     const { count: regl } = await sb.from("mmte_registre_lignes").select("chassis", { count: "exact", head: true });
     return { runs, keys, file: { total: qTotal || 0, par }, couverture: cov, copie: { chassis: copie || 0, registres: regl || 0, avancement: (prog.find((x) => x.key === "chassis") || {}).value || null } };
   },
+  // 6.38 : fiches MMTE / GUCE déjà lues (toutes sources) pour une liste de châssis — affichées sur tous les appareils
+  async fiches_stockees(p) {
+    const ch = [...new Set((Array.isArray(p.chassis) ? p.chassis : []).map((c: unknown) => String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, "")).filter((c: string) => c.length >= 5))].slice(0, 500) as string[];
+    if (!ch.length) return [];
+    const [fi, cp] = await Promise.all([
+      sb.from("sync_chassis").select("chassis,mmte,guce,mmte_at,guce_at").in("chassis", ch).then(must),
+      sb.from("mmte_chassis").select("chassis,manifeste,bl,enreg,depot,cvq,besc,vu_at").in("chassis", ch).then(must),
+    ]);
+    return ch.map((c) => ({ chassis: c, fiche: (fi as any[]).find((x) => x.chassis === c) || null, copie: (cp as any[]).find((x) => x.chassis === c) || null }));
+  },
   async chassis_info(p, who: any) {
     const ch = String(p.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "");
     if (ch.length < 6) throw new ApiError("CHASSIS_INVALIDE");

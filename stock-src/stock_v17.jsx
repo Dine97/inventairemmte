@@ -162,7 +162,7 @@ function StkParcRegistre({ parcId, parcName, ourRows, onShowStock }) {
         {copie && stkCanEdit(C) && <StkBtn small onClick={controlerCopie} disabled={!!busy || !!ctlRun} data-testid="reg-controle-copie"><ShieldCheck size={15} /> Contrôler avec la copie du {stkSyncWhen(copie.vu_at)}</StkBtn>}
         {extOk && stkCanEdit(C) && <StkBtn small kind="primary" onClick={controler} disabled={!!busy || !!ctlRun} data-testid="reg-controle"><ShieldCheck size={15} /> Contrôler avec MMTE</StkBtn>}
       </div>
-      {!extOk && <StkMsg tone="warn">{ver ? "Extension à mettre à jour (1.4) pour lire le registre." : "L'extension « Recherche MMTE et GUCE » est nécessaire pour lire le registre : voir l'écran Recherche MMTE / GUCE."} Les totaux déjà lus restent affichés.</StkMsg>}
+      {!extOk && !copie && <StkMsg tone="warn">{ver ? "Extension à mettre à jour (1.4) pour lire le registre." : "L'extension « Recherche MMTE et GUCE » est nécessaire pour lire le registre : voir l'écran Recherche MMTE / GUCE."} Les totaux déjà lus restent affichés.</StkMsg>}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
         {STK_REG_TABS.map((t) => <button key={t.key} type="button" onClick={() => goTab(t.key)} className={`text-left rounded-xl border-2 px-3 py-2 ${tab === t.key ? "border-[#3C3489] bg-[#F3F0FF]" : "border-[#E1EAF4] bg-[#FAFCFF]"}`} data-testid={`reg-tot-${t.key}`}>
           <div className="text-[11px] font-bold text-slate-500">{t.label}</div><div className="font-plex-mono text-xl font-bold text-[#3C3489]">{fmt(T[t.key])}</div></button>)}
@@ -205,7 +205,7 @@ function StkParcRegistre({ parcId, parcName, ourRows, onShowStock }) {
           <StkBtn small disabled={page >= pg.pages || !!busy} onClick={() => setPage(page + 1)} data-testid="reg-suivant">Suivant »</StkBtn>
         </div>}
       </>}
-      <div className="text-xs text-slate-500">Cliquez sur une ligne pour ouvrir la fiche du véhicule (comparaison parc / MMTE, historique MMTE et GUCE). {pg && pg.copie ? "Onglet Entrées affiché depuis la copie faite par le poste synchroniseur (sans extension) ; les autres onglets sont lus dans MMTE à la demande." : "Pages de 10 lignes lues dans MMTE à la demande."}</div>
+      <div className="text-xs text-slate-500">Cliquez sur une ligne pour ouvrir la fiche du véhicule (comparaison parc / MMTE, historique MMTE et GUCE). {pg && pg.copie ? "Onglet Entrées affiché depuis la copie de MMTE ; les autres onglets sont lus dans MMTE à la demande." : "Pages de 10 lignes lues dans MMTE à la demande."}</div>
     </StkCard>}
     {fiche && <StkMmteFicheModal chassis={fiche} parcName={parcName} onClose={() => setFiche(null)} />}
   </div>;

@@ -48,7 +48,7 @@ function useChassisFiche(chassis, opt) {
         } catch (e) { setSt((x) => ({ ...x, etat: x.res ? "fichier" : "erreur", err: String(e.message || e) })); }
         if (r) return;
       }
-      // pas d'extension (téléphone…) : la demande part au poste synchroniseur
+      // pas d'extension (téléphone…) : demandé, affiché dès que lu
       await stkCall("sync_enqueue", { chassis: [chassis], reason: "recherche" }).catch(() => {});
       if (dead) return;
       demandeAt = Date.now() - 5000;
@@ -61,7 +61,8 @@ function useChassisFiche(chassis, opt) {
 }
 const stkSyncWhen = (at) => (at ? new Date(at).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
 function StkSyncEtat({ st }) {
-  const t = { chargement: "Lecture des fiches enregistrées…", lecture: "Lecture dans MMTE et le GUCE…", relecture: "Mise à jour en cours dans MMTE et le GUCE…", attente: "Recherche en cours sur le poste synchroniseur… l'écran se mettra à jour tout seul.", fichier_attente: "Mise à jour demandée au poste synchroniseur…", attente_longue: "Le poste synchroniseur n'a pas encore répondu (éteint ou hors VPN ?). La recherche sera faite dès qu'il sera disponible.", erreur: st.err || "Lecture impossible." }[st.etat];
+  // 6.38 : rien sur la façon dont les fiches sont lues ; seulement ce qui manque
+  const t = { chargement: "Chargement…", lecture: "Lecture dans MMTE et le GUCE…", relecture: "", attente: "Pas encore lu : demandé, s'affichera ici dès que lu.", fichier_attente: "", attente_longue: "Pas encore lu : demandé, s'affichera ici dès que lu.", erreur: st.res ? "" : st.err || "Lecture impossible pour l'instant." }[st.etat];
   return t ? <div className={`text-xs font-semibold ${st.etat === "erreur" || st.etat === "attente_longue" ? "text-amber-800" : "text-[#3C3489]"}`} data-testid="sync-etat">{t}</div> : null;
 }
 
@@ -78,7 +79,7 @@ function StkChassisLive({ chassis, row }) {
   const kv = (k, v) => v ? <div key={k} className="flex justify-between gap-3 py-1 border-b border-dashed border-slate-100 text-[13px]"><span className="text-slate-500">{k}</span><b className="text-right text-[#0B1F38]">{v}</b></div> : null;
   const box = (title, when, body, tone) => <div className="rounded-2xl border border-[#E1EAF4] bg-white p-3"><div className={`text-[12px] font-extrabold uppercase tracking-wider ${tone || "text-[#3C3489]"}`}>{title}{when ? <span className="ml-1 normal-case tracking-normal font-semibold text-slate-500">· lu le {when}</span> : null}</div>{body}</div>;
   return <StkCard className="p-4 space-y-2" data-testid="chassis-live">
-    <div className="flex flex-wrap items-center gap-2"><b className="font-plex-mono text-[#0B1F38]">{chassis}</b><span className="text-xs text-slate-500">MMTE et GUCE cherchés automatiquement</span><span className="flex-1" /><StkSyncEtat st={st} /></div>
+    <div className="flex flex-wrap items-center gap-2"><b className="font-plex-mono text-[#0B1F38]">{chassis}</b><span className="flex-1" /><StkSyncEtat st={st} /></div>
     <div className="grid md:grid-cols-3 gap-3">
       {box("Nos stocks", "", row ? <div>{kv("Parc", row.parcName || "Sorti de nos stocks")}{kv("Véhicule", [row.marque, row.modele, row.annee].filter(Boolean).join(" "))}{kv("Navire", row.navire)}{kv("Arrivée", stkFmt(row.date_arrivee))}{kv("Manifeste", row.manifeste)}</div> : <div className="text-sm text-rose-700 font-semibold py-1">Inconnu de nos stocks</div>, "text-[#123A66]")}
       {box("MMTE", m && st.res.mmte_at ? stkSyncWhen(st.res.mmte_at) : cp ? stkSyncWhen(cp.vu_at) : "", !m && cp ? <div data-testid="chassis-copie">{kv("Manifeste", cp.manifeste)}{kv("BL", cp.bl)}{kv("Enregistré / dépôt", [stkFmt(cp.enreg), stkFmt(cp.depot)].filter(Boolean).join(" · "))}{kv("BESC · CVQ", [cp.besc, cp.cvq == null ? "" : "CVQ " + (cp.cvq ? "Oui" : "Non")].filter(Boolean).join(" · "))}<div className="text-[11px] text-slate-500 pt-1">Copie de la page Châssis de MMTE</div></div> : !m ? <div className="text-sm text-slate-500 py-1">{st.etat === "chargement" ? "…" : "Pas encore lu"}</div> : m.etat === "non_trouve" ? <div className="text-sm text-rose-700 font-semibold py-1">Absent de MMTE</div> : m.etat !== "trouve" ? <div className="text-sm text-amber-800 py-1">{m.message || m.etat}</div> :
@@ -146,7 +147,7 @@ function StkSyncScreen() {
         {kpi("Copie de MMTE (châssis)", (() => { const c = d.copie || {}, av = c.avancement || {}; return av.complete_at && av.v === 2 ? `${fmt(c.chassis)} ✔` : `${fmt(c.chassis)}${av.total ? " / " + fmt(av.total) : ""}`; })(), "text-[#3C3489]")}
         {kpi("File d'attente", fmt(d.file.total), "text-amber-700", d.file.total ? "border-amber-300 border-2" : "")}
       </div>
-      <StkCard className="p-4 space-y-2">
+      {!stkPfBrowser().mobile && <StkCard className="p-4 space-y-2">
         <div className="font-bold text-[#0B1F38]">Poste synchroniseur</div>
         {d.keys.length ? d.keys.map((k) => <div key={k.id} className="text-sm">{k.poste} · désigné par {k.created_by} le {stkFmt(String(k.created_at).slice(0, 10))} · <span className={k.last_seen && Date.now() - Date.parse(k.last_seen) < 15 * 60e3 ? "text-emerald-700 font-bold" : "text-amber-700 font-bold"}>{k.last_seen ? `vu ${stkSyncWhen(k.last_seen)}` : "jamais vu"}</span></div>) : <div className="text-sm text-amber-800">Aucun poste synchroniseur désigné.</div>}
         {!ok16 ? <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 space-y-2" data-testid="sync-ext-requise">
@@ -167,7 +168,7 @@ function StkSyncScreen() {
             {ext && ext.designated && stkVerLt(ver || "0", "1.9.5") && <div className="text-xs text-amber-800">Extension {ver} : installez la version {STK_EXT_LATEST} pour choisir la durée, arrêter une synchronisation et régler la lecture de fond.</div>}
             <div className="text-xs text-slate-500">Les identifiants se saisissent dans les réglages de l'extension et restent sur ce poste. Pour que la synchronisation se fasse même PC fermé ou VPN coupé : <a className="underline font-bold text-[#1B4F8C]" href="extension/synchro-windows.zip" download>préparation Windows (VPN, réveil, Chrome)</a>.</div>
           </div>}
-      </StkCard>
+      </StkCard>}
       <div className="grid lg:grid-cols-[1.1fr,1fr] gap-4">
         <StkCard className="p-4">
           <div className="font-bold text-[#0B1F38] mb-2">Programme</div>

@@ -143,7 +143,7 @@ function StkFrise({ d, onPdf }) {
       <span className="flex-1" />
       <button type="button" className="text-xs font-bold text-[#1B4F8C] inline-flex items-center gap-1" onClick={pdf}><Printer size={13} /> PDF</button>
     </div>
-    {!ev.length && <div className="text-sm text-slate-400 mb-3">{!d.fiche || (!(d.fiche.mmte && (d.fiche.mmte.historique || []).length) && !(d.fiche.guce && (d.fiche.guce.unites || []).length)) ? "La fiche MMTE / GUCE de ce véhicule n'est pas encore lue : elle le sera à la prochaine synchronisation (ou « Lire dans MMTE » dans la fiche détaillée)." : "Aucune étape datée."}{!parcOn && nParc ? " L'historique déclaré par le parc est disponible avec le bouton orange." : ""}</div>}
+    {!ev.length && <div className="text-sm text-slate-400 mb-3">{!d.fiche || (!(d.fiche.mmte && (d.fiche.mmte.historique || []).length) && !(d.fiche.guce && (d.fiche.guce.unites || []).length)) ? "La fiche MMTE / GUCE de ce véhicule n'est pas encore lue : elle s'affichera ici dès qu'elle le sera." : "Aucune étape datée."}{!parcOn && nParc ? " L'historique déclaré par le parc est disponible avec le bouton orange." : ""}</div>}
     {ev.map((e, i) => { const S = STK_FR_SRC[e.src];
       // style : sources (MMTE, GUCE), parc (orange), situation (séjour, dépôt, sortie)
       let dot = <div className="w-3.5 h-3.5 rounded-full mt-1 border-2 border-white shrink-0" style={{ background: S.dot }} />, box = "border border-slate-200", tc = "text-[#0B1F38]", dc = "text-slate-500";

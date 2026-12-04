@@ -102,10 +102,10 @@ function StkMmteCompare({ v, parcName, auto, onSaved }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="font-bold text-[#0B1F38] flex-1">Informations : parc et MMTE</div>
         {at && <span className="text-[11px] font-bold rounded-lg border border-[#E1EAF4] px-2 py-1 text-slate-600">Lu dans MMTE le {new Date(at).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}</span>}
-        {ver ? <StkBtn small onClick={read} disabled={busy} data-testid="mmte-lire"><RefreshCw size={14} /> {busy ? "Lecture dans MMTE…" : vals ? "Relire dans MMTE" : "Lire dans MMTE"}</StkBtn> : <span className="text-xs text-slate-500">Extension « Recherche MMTE et GUCE » nécessaire pour lire MMTE.</span>}
+        {ver ? <StkBtn small onClick={read} disabled={busy} data-testid="mmte-lire"><RefreshCw size={14} /> {busy ? "Lecture dans MMTE…" : vals ? "Relire dans MMTE" : "Lire dans MMTE"}</StkBtn> : null}
       </div>
       {err && <StkMsg tone="warn">{err}</StkMsg>}
-      {!vals ? <div className="text-sm text-slate-500 py-3">{busy ? "Lecture de la fiche MMTE et du GUCE…" : "Pas encore lu dans MMTE."}</div> : <>
+      {!vals ? <div className="text-sm text-slate-500 py-3">{busy ? "Lecture de la fiche MMTE et du GUCE…" : ver ? "Pas encore lu dans MMTE." : "Pas encore lu dans MMTE : demandé, s'affichera ici dès que lu."}</div> : <>
         <div className="overflow-x-auto"><table className="w-full text-sm min-w-[560px]">
           <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b-2 border-slate-200"><th className="py-1.5 px-2">Champ</th><th className="py-1.5 px-2">Déclaré par le parc</th><th className="py-1.5 px-2">MMTE <span className="ml-1 rounded bg-[#3C3489] text-white px-1.5 text-[10px]">SIGNÉ MMTE</span></th><th className="py-1.5 px-2">Accord</th></tr></thead>
           <tbody>{rows.map((r) => { const a = accord(r); return <tr key={r.k} className="border-b border-slate-100">

@@ -36,11 +36,13 @@ const STK_PF_ETAT = {
   attente: ["À chercher à la main", "bg-slate-50 text-slate-500 border-slate-200"],
   encours: ["Recherche…", "bg-sky-50 text-sky-800 border-sky-200"],
   file: ["En file", "bg-slate-50 text-slate-500 border-slate-200"],
+  demande: ["Pas encore lu", "bg-slate-50 text-slate-500 border-slate-200"],
 };
 const stkPfNorm = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 // Résumés lisibles pour le tableau
 function stkMmteLast(m) {
   if (!m || m.etat !== "trouve") return "";
+  if (m.copie) { const l = m.liste || {}; return [l.MANIFESTE && `Manifeste ${l.MANIFESTE}`, l["DATE D'ENREGISTREMENT"] && `enregistré le ${l["DATE D'ENREGISTREMENT"]}`, l.CVQ && `CVQ ${l.CVQ}`].filter(Boolean).join(" · "); }
   const h = (m.historique || []).filter((x) => x.existe);
   const last = h[h.length - 1];
   return last ? `${last.etape.charAt(0) + last.etape.slice(1).toLowerCase()} — ${last.details[last.details.length - 1] || ""}` : "Historique vide";
@@ -53,7 +55,7 @@ function stkGuceLast(g) {
 }
 function StkPfBadge({ r }) {
   const e = STK_PF_ETAT[(r && r.etat) || "attente"] || STK_PF_ETAT.erreur;
-  return <StkBadge tone={e[1]}>{e[0]}</StkBadge>;
+  return <><StkBadge tone={e[1]}>{e[0]}</StkBadge>{r && r.lu_at && <span className="ml-1 text-[10.5px] text-slate-500 whitespace-nowrap">lu le {new Date(r.lu_at).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}{r.copie ? " (copie MMTE)" : ""}</span>}</>;
 }
 
 // État partagé de la recherche : elle continue quand on change d'écran, et l'écran reste utilisable
@@ -74,15 +76,20 @@ function stkPfLookup(list) {
 // Deux files indépendantes (MMTE et GUCE) : la plus rapide n'attend pas l'autre
 async function stkPfLoop(k) {
   while (!STK_PF.stop) {
-    const r = STK_PF.rows.find((x) => x[k] && x[k].etat === "file");
+    const r = STK_PF.rows.find((x) => x[k] && (x[k].etat === "file" || x[k].relire));
     if (!r) break;
-    stkPfUpd(r.chassis, { [k]: { etat: "encours" } });
+    const avant = r[k];
+    if (avant.relire) stkPfUpd(r.chassis, { [k]: { ...avant, relire: false, maj: true } }); else stkPfUpd(r.chassis, { [k]: { etat: "encours" } });
     try {
       const d = await stkBcrCall("search", { chassis: r.chassis, sites: [k] });
-      stkPfUpd(r.chassis, { [k]: d[k] || { etat: "erreur", message: "Réponse vide." } });
+      const nv = d[k];
+      if (nv && ["trouve", "non_trouve"].includes(nv.etat)) {
+        stkPfUpd(r.chassis, { [k]: { ...nv, lu_at: new Date().toISOString() } });
+        stkCall("sync_report", { results: [{ chassis: r.chassis, [k]: nv, want_mmte: k === "mmte", want_guce: k === "guce" }] }).catch(() => {});
+      } else stkPfUpd(r.chassis, { [k]: avant.relire || avant.maj ? { ...avant, relire: false, maj: false } : nv || { etat: "erreur", message: "Réponse vide." } });
     } catch (e) {
       const m = String(e.message || e);
-      stkPfUpd(r.chassis, { [k]: { etat: "erreur", message: m === "DELAI" ? "Pas de réponse de l'extension." : m } });
+      stkPfUpd(r.chassis, { [k]: avant && (avant.relire || avant.lu_at) ? { ...avant, relire: false, maj: false } : { etat: "erreur", message: m === "DELAI" ? "Pas de réponse." : m } });
       if (/EXTENSION_RECHARGEE|Extension context|Receiving end/i.test(m)) { STK_PF.stop = true; STK_PF.toast && STK_PF.toast("L'extension a été rechargée : actualisez la page puis relancez."); }
     }
   }
@@ -91,7 +98,8 @@ async function stkPfRun() {
   if (STK_PF.run) return;
   STK_PF.run = true; STK_PF.stop = false; stkPfNotify();
   await Promise.all([stkPfLoop("mmte"), stkPfLoop("guce")]);
-  STK_PF.rows = STK_PF.rows.map((r) => ({ ...r, mmte: r.mmte && ["file", "encours"].includes(r.mmte.etat) ? { etat: "attente" } : r.mmte, guce: r.guce && ["file", "encours"].includes(r.guce.etat) ? { etat: "attente" } : r.guce }));
+  const fin = (x) => (x && ["file", "encours"].includes(x.etat) ? { etat: "demande" } : x && (x.relire || x.maj) ? { ...x, relire: false, maj: false } : x);
+  STK_PF.rows = STK_PF.rows.map((r) => ({ ...r, mmte: fin(r.mmte), guce: fin(r.guce) }));
   STK_PF.run = false; stkPfNotify();
   stkBcrCall("close", {}, 10000).catch(() => {}); // referme la fenêtre de travail de l'extension s'il y en a une
   stkBcrCall("ping", {}, 5000).then((d) => { STK_BCR.mode = d.mode; STK_BCR.diag = d.diag; window.dispatchEvent(new Event("stk-bcr")); }).catch(() => {});
@@ -99,15 +107,42 @@ async function stkPfRun() {
   if (n && !STK_PF.stop && STK_PF.toast) STK_PF.toast(`Recherche MMTE / GUCE terminée : ${n} châssis.`);
 }
 // Ajoute des châssis (remplace la liste si aucune recherche n'est en cours) ; sans extension, seuls nos stocks
+// 6.38 : les fiches déjà lues (synchronisation, autres postes, copie de MMTE) s'affichent tout de suite, sur tous les appareils ;
+// avec l'extension, une fiche de plus de 12 h est relue en direct ; sans extension, un châssis jamais lu est demandé et affiché dès qu'il l'est.
+const STK_PF_FRAIS = 12 * 3600e3;
+function stkPfStocke(f, cp, k) {
+  const x = f && f[k], at = f && f[k + "_at"];
+  if (x && ["trouve", "non_trouve"].includes(x.etat)) return { ...x, lu_at: at };
+  if (k === "mmte" && cp) return { etat: "trouve", copie: true, lu_at: cp.vu_at, info: {}, historique: [], unites: [], liste: { MANIFESTE: cp.manifeste || "", "N° NUMÉRO BL": cp.bl || "", "DATE D'ENREGISTREMENT": stkFmt(cp.enreg), "DATE DÉPÔT": stkFmt(cp.depot), CVQ: cp.cvq == null ? "" : cp.cvq ? "Oui" : "Non", BESC: cp.besc || "" } };
+  return null;
+}
 function stkPfAdd(list, ext, replace) {
   const have = new Set(replace ? [] : STK_PF.rows.map((r) => r.chassis));
   const add = list.filter((c) => !have.has(c)).slice(0, Math.max(0, 500 - (replace ? 0 : STK_PF.rows.length)));
-  const q = ext ? { etat: "file" } : { etat: "attente" };
-  const fresh = add.map((c) => ({ chassis: c, stock: null, mmte: q, guce: q }));
+  const fresh = add.map((c) => ({ chassis: c, stock: null, mmte: { etat: "encours" }, guce: { etat: "encours" } }));
   STK_PF.rows = replace ? fresh : STK_PF.rows.concat(fresh);
   stkPfNotify();
-  if (add.length) stkPfLookup(add);
-  if (ext) stkPfRun();
+  if (!add.length) return 0;
+  stkPfLookup(add);
+  stkCall("fiches_stockees", { chassis: add }).catch(() => []).then((res) => {
+    const by = {}; (res || []).forEach((x) => (by[x.chassis] = x));
+    const demander = [];
+    STK_PF.rows = STK_PF.rows.map((r) => {
+      if (!add.includes(r.chassis)) return r;
+      const s = by[r.chassis] || {}, o = { ...r };
+      ["mmte", "guce"].forEach((k) => {
+        const st = stkPfStocke(s.fiche, s.copie, k);
+        const vieux = !st || st.copie || !st.lu_at || Date.now() - Date.parse(st.lu_at) > STK_PF_FRAIS;
+        if (ext && vieux) o[k] = st ? { ...st, relire: true } : { etat: "file" };
+        else o[k] = st || { etat: "demande" };
+        if (!ext && vieux) demander.push(r.chassis);
+      });
+      return o;
+    });
+    stkPfNotify();
+    if (demander.length) stkCall("sync_enqueue", { chassis: [...new Set(demander)], reason: "recherche" }).catch(() => {});
+    if (ext) stkPfRun();
+  });
   return add.length;
 }
 function stkPfRetry(ch) { stkPfUpd(ch, { mmte: { etat: "file" }, guce: { etat: "file" } }); stkPfRun(); }
@@ -342,7 +377,7 @@ function StkPlatformSearch() {
       ((r.mmte && r.mmte.historique) || []).forEach((h, i) => mh.push({ chassis: r.chassis, n: i + 1, etape: h.etape, existe: h.existe ? "Oui" : "Inexistant(e)", details: h.details.join("\n") }));
       ((r.guce && r.guce.unites) || []).forEach((u, j) => (u.historique || []).forEach((h, i) => gh.push({ chassis: r.chassis, unite: j + 1, n: i + 1, ...h })));
     });
-    const meta = [`Recherche du ${stkFmt(stkToday())} — ${rows.length} châssis`, "MMTE et GUCE lus avec l'extension Chrome ; information seulement."];
+    const meta = [`Recherche du ${stkFmt(stkToday())} — ${rows.length} châssis`, "Fiches MMTE et GUCE ; information seulement."];
     stkExportBook(`Recherche_MMTE_GUCE_${stkToday()}`, [
       { name: "Synthèse", title: "Recherche MMTE et GUCE — synthèse", meta, rows: syn, columns: [
         { h: "Châssis", k: "chassis", w: 22 }, { h: "Nos stocks", k: "st_etat", w: 10 }, { h: "Parc", k: "st_parc", w: 18 }, { h: "Véhicule (stocks)", k: "st_veh", w: 20 },
@@ -359,9 +394,9 @@ function StkPlatformSearch() {
     { h: "GUCE", x: (r) => (STK_PF_ETAT[(r.guce || {}).etat] || [""])[0] }, { h: "GUCE — statut", x: (r) => stkGuceLast(r.guce) }], rows, true);
   const cur = rows.find((r) => r.chassis === sel);
   return <>
-    <StkPageHead title="Recherche MMTE et GUCE" sub="Un ou plusieurs châssis : situation dans nos stocks, fiche et historique complet dans MMTE et dans le GUCE. Information seulement : rien n'est modifié." />
+    <StkPageHead title="Recherche MMTE et GUCE" sub="Un ou plusieurs châssis : situation dans nos stocks, fiche et historique complet dans MMTE et dans le GUCE, sur ordinateur comme sur téléphone. Information seulement : rien n'est modifié." />
     <StkCard className="p-4 md:p-5 space-y-3">
-      <StkPfSetup ver={ver} me={C.me} toast={toast} />
+      {ver ? <StkPfSetup ver={ver} me={C.me} toast={toast} /> : !stkPfBrowser().mobile && <details className="text-xs text-slate-500"><summary className="cursor-pointer">Lire en direct depuis cet ordinateur</summary><div className="mt-2"><StkPfSetup ver={ver} me={C.me} toast={toast} /></div></details>}
       <StkRecentes ecran="mmte_guce" onPick={(r) => start((r.payload && r.payload.list) || String(r.q).split(/\s+/).filter(Boolean))}>
         <textarea data-testid="bcr-saisie" value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder={"Collez un ou plusieurs châssis (un par ligne, ou séparés par des espaces)\nWAUZZZ4F46N176736"} className={`${stkInput} font-plex-mono w-full`} />
       </StkRecentes>
@@ -383,7 +418,7 @@ function StkPlatformSearch() {
       <StkTable columns={cols} rows={shown} rowKey={(r) => r.chassis} onRow={(r) => setSel(sel === r.chassis ? null : r.chassis)} empty="Aucun châssis." />
       {cur && <StkPfDetail r={cur} openVehicle={openVehicle} onRetry={() => stkPfRetry(cur.chassis)} run={run} ext={!!ver} />}
     </StkCard>}
-    {C.me && C.me.isAdmin && <StkPfPostes />}
+    {C.me && C.me.isAdmin && !stkPfBrowser().mobile && <StkPfPostes />}
   </>;
 }
 
