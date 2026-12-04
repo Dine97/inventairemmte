@@ -1,0 +1,2 @@
+-- 6.44.3 : Recherche technique en une seule requête : fonction stock_specs_search(p jsonb) (appliquée telle quelle en base),
+-- mêmes filtres que l'ancienne lecture page par page de v_vehicle_specs, 20 000 lignes au plus, triées par châssis.

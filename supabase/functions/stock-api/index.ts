@@ -753,7 +753,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     // 6.26 : nouveaux châssis de l'import lus dans MMTE et le GUCE par le poste synchroniseur
     try { await sb.rpc("sync_enqueue_new", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "")).filter(Boolean).slice(0, 6000), p_reason: "import", p_prio: 5, p_by: who.name }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
     // 6.39 : sorties et transferts déclarés par le parc → fiches MMTE et GUCE relues pour confirmer
-    await cacheVider("dash:");
+    await cacheVider("dash:"); await cacheVider("manif:"); await cacheVider("anomalies:");
     try { await sb.rpc("stock_mouvements_import", { p_import: res.import_id }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
     try { await sb.rpc("stock_ptu_resoudre", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "")).filter((c: string) => c.length >= 6).slice(0, 8000) }); } catch (_e) { /* idem */ }
     await recaleDates(null);
@@ -893,7 +893,8 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
   },
   async anomalies(p) {
     const s = await settingsMap();
-    return must(await sb.rpc("stock_anomalies", { p_duree: Number(s.duree_sejour) || 365, p_ecart: Number(p.ecart) || 3 }));
+    const ec = Number(p.ecart) || 3;
+    return await cached("anomalies:" + ec, 300, async () => must(await sb.rpc("stock_anomalies", { p_duree: Number(s.duree_sejour) || 365, p_ecart: ec })));
   },
   async merge(p, who) {
     adminOnly(who);
@@ -1209,8 +1210,8 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
   async manifests(p) {
     const s = await settingsMap();
     // 6.26 : par défaut, manifeste MMTE (fiche MMTE ou CVQ) ; « parc » = manifeste déclaré par les parcs
-    if (p && p.source !== "parc") return must(await sb.rpc("stock_manifests_mmte", { p_ref: today(), p_duree: Number(s.duree_sejour) || 365, p_seuil: Number(s.seuil_alerte) || 30, p_mmte: s.source_depot === "mmte" }));
-    return must(await sb.rpc("stock_manifests", { p_ref: today(), p_duree: Number(s.duree_sejour) || 365, p_seuil: Number(s.seuil_alerte) || 30, p_mmte: s.source_depot === "mmte" }));
+    if (p && p.source !== "parc") return await cached("manif:mmte:" + today(), 120, async () => must(await sb.rpc("stock_manifests_mmte", { p_ref: today(), p_duree: Number(s.duree_sejour) || 365, p_seuil: Number(s.seuil_alerte) || 30, p_mmte: s.source_depot === "mmte" })));
+    return await cached("manif:parc:" + today(), 120, async () => must(await sb.rpc("stock_manifests", { p_ref: today(), p_duree: Number(s.duree_sejour) || 365, p_seuil: Number(s.seuil_alerte) || 30, p_mmte: s.source_depot === "mmte" })));
   },
   async manifest_vehicles(p) {
     const m = String(p.manifeste || "");
@@ -1563,32 +1564,12 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     return await cached("specs:overview", 6 * 3600, async () => must(await sb.rpc("stock_specs_overview")));
   },
   async specs_search(p) {
+    // 6.44.3 : une seule requête côté base (stock_specs_search) au lieu de pages triées une à une
     const arr = (x: unknown) => (Array.isArray(x) ? x.filter((y) => y != null && y !== "") : []);
-    const rows = await fetchAll(() => {
-      let q = sb.from("v_vehicle_specs").select("*").eq("status", "ok");
-      if (arr(p.pays).length) q = q.in("plant_country", arr(p.pays));
-      if (arr(p.marques).length) q = q.in("make", arr(p.marques));
-      if (p.modele) q = q.ilike("model", `%${String(p.modele).replace(/[%,()]/g, " ").trim()}%`);
-      if (p.annee_min) q = q.gte("model_year", Number(p.annee_min));
-      if (p.annee_max) q = q.lte("model_year", Number(p.annee_max));
-      if (arr(p.types).length) q = q.in("vehicle_type", arr(p.types));
-      if (arr(p.carrosseries).length) q = q.in("body_class", arr(p.carrosseries));
-      if (arr(p.energies).length) q = q.in("energie", arr(p.energies));
-      if (p.cyl_min) q = q.gte("displacement_l", Number(p.cyl_min));
-      if (p.cyl_max) q = q.lte("displacement_l", Number(p.cyl_max));
-      const cy = arr(p.cylindres).map(Number);
-      if (cy.length) { const exact = cy.filter((n) => n < 8); q = cy.includes(8) ? q.or([...(exact.length ? [`cylinders.in.(${exact.join(",")})`] : []), "cylinders.gte.8"].join(",")) : q.in("cylinders", exact); }
-      if (p.hp_min) q = q.gte("hp", Number(p.hp_min));
-      if (p.hp_max) q = q.lte("hp", Number(p.hp_max));
-      if (arr(p.transmissions).length) q = q.in("drive", arr(p.transmissions));
-      if (p.parc_id) q = q.eq("current_parc_id", Number(p.parc_id));
-      if (p.statut === "present") q = q.not("current_parc_id", "is", null);
-      if (p.statut === "sorti") q = q.is("current_parc_id", null);
-      if (p.depot_from) q = q.gte("date_arrivee", p.depot_from);
-      if (p.depot_to) q = q.lte("date_arrivee", p.depot_to);
-      return q.order("chassis");
-    }, 20000);
-    return rows;
+    const q: Record<string, unknown> = {};
+    for (const k of ["pays", "marques", "types", "carrosseries", "energies", "cylindres", "transmissions"]) q[k] = arr(p[k]).map(String);
+    for (const k of ["modele", "annee_min", "annee_max", "cyl_min", "cyl_max", "hp_min", "hp_max", "parc_id", "statut", "depot_from", "depot_to"]) if (p[k] != null && p[k] !== "") q[k] = String(p[k]).replace(/[%_]/g, " ").trim();
+    return must(await sb.rpc("stock_specs_search", { p: q })) || [];
   },
 
   // ---- Entrées et sorties saisies (une par une ou par fichier) ----
