@@ -651,6 +651,11 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     let v: any;
     if (p.id) v = must(await sb.from("vehicles").select("*").eq("id", Number(p.id)).maybeSingle());
     else v = must(await sb.from("vehicles").select("*").eq("chassis", String(p.chassis || "").toUpperCase().replace(/[\s\-\.\/]/g, "")).maybeSingle());
+    if (!v && p.hors_stock && !p.id) {
+      // 6.42 : fin de châssis saisie (10 caractères ou plus) → le véhicule s'il est seul à finir ainsi
+      const fin = String(p.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "");
+      if (fin.length >= 10 && fin.length < 17) { const c = must(await sb.from("vehicles").select("*").like("chassis", "%" + fin).is("deleted_at", null).limit(2)) as any[]; if (c.length === 1) v = c[0]; }
+    }
     if (!v && p.hors_stock) {
       // 6.40 : châssis d'un manifeste absent de nos stocks — fiche et parcours MMTE / GUCE quand même
       const ch = String(p.chassis || "").toUpperCase().replace(/^NON-D[ÉE]BARQU[ÉE]-/, "").replace(/[\s\-\.\/_*]/g, "");

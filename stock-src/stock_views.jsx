@@ -88,7 +88,7 @@ function StkApp({ parcsList, isAdmin, section, setSection, userName }) {
       <StkBellBar />
       {body}
     </div>
-    {vehicle && <StkVehicleModal target={vehicle} onClose={() => setVehicle(null)} />}
+    {vehicle && <StkVehicleModal key={JSON.stringify(vehicle)} target={vehicle} onClose={() => setVehicle(null)} />}
     {toast && <div className="mmte-toast no-print" role="status">{toast}</div>}
   </StkCtx.Provider>;
 }
@@ -104,12 +104,14 @@ function StkPageHead({ title, sub, right, back }) {
   </div>;
 }
 
+// 6.42 : un châssis complet (un seul mot, 10 caractères ou plus, lettres et chiffres) ouvre directement sa fiche
+function stkChassisComplet(t) { const x = String(t || "").trim(); if (/\s/.test(x)) return false; const n = x.toUpperCase().replace(/[^A-Z0-9]/g, ""); return n.length >= 10 && /\d/.test(n) && /[A-Z]/.test(n); }
 // Recherche rapide par châssis (saisie ou scan)
 function StkQuickSearch({ big }) {
   const { go, openVehicle } = React.useContext(StkCtx);
   const [q, setQ] = useState("");
   const [scan, setScan] = useState(false);
-  const submit = (v) => { const t = String(v || q).trim(); if (!t) return; go("search", { q: t }); };
+  const submit = (v) => { const t = String(v || q).trim(); if (!t) return; if (stkChassisComplet(t)) { stkRechLog("recherche", t, { kind: "texte", resume: "Fiche" }); openVehicle({ chassis: t, horsStock: true }); return; } go("search", { q: t }); };
   return <div>
     <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="flex gap-2">
       <StkRecentes ecran="recherche" className="flex-1" onPick={(r) => go("search", r.kind === "filtres" && r.payload && r.payload.f ? r.payload.f : { q: r.q })}>
@@ -119,7 +121,7 @@ function StkQuickSearch({ big }) {
       <StkBtn kind="primary" type="submit">Rechercher</StkBtn>
       <StkBtn type="button" onClick={() => setScan(true)} title="Scanner un code-barres ou un QR code"><ScanLine size={18} /><span className="hidden sm:inline">Scanner</span></StkBtn>
     </form>
-    {scan && <CameraScanner knownMap={new Map()} onClose={() => setScan(false)} onDetect={(c) => { setScan(false); setQ(c); openVehicle({ chassis: c, fallbackSearch: true }); }} />}
+    {scan && <CameraScanner knownMap={new Map()} onClose={() => setScan(false)} onDetect={(c) => { setScan(false); setQ(c); openVehicle({ chassis: c, horsStock: true }); }} />}
   </div>;
 }
 
@@ -378,6 +380,7 @@ function StkSearch({ preset }) {
       setLastQ(p.field === "chassis" || !p.navire ? p.q || "" : "");
       setRows(r.map((x) => ({ ...x, parcName: x.parc ? x.parc.name : null })));
       if (r.length === 1 && p.q && !over) openVehicle({ id: r[0].id });
+      else if (!r.length && p.q && stkChassisComplet(p.q)) openVehicle({ chassis: p.q.trim(), horsStock: true });
     } catch (e) { setErr(stkErrText(e)); }
     setBusy(false);
   };
@@ -456,8 +459,7 @@ function StkVehicleModal({ target, onClose }) {
   const today = stkToday();
   const load = async () => {
     try { setErr(""); const r = await stkCall("vehicle", target.id ? { id: target.id } : { chassis: target.chassis, hors_stock: !!target.horsStock }); setD(r);
-      // 6.40 : châssis hors de nos stocks jamais lu (ou lu il y a plus de 12 h) → demandé à la synchronisation
-      if (r.vehicle && r.vehicle.hors_stock) { const f = r.fiche || {}, vieux = (t) => !t || Date.now() - new Date(t).getTime() > 12 * 3600e3; if (vieux(f.mmte_at) || vieux(f.guce_at)) stkCall("sync_enqueue", { chassis: [r.vehicle.chassis], reason: "recherche" }).catch(() => {}); } }
+}
     catch (e) {
       if (target.fallbackSearch && String(e.message) === "VEHICULE_INTROUVABLE") { onClose(); C.go("search", { q: target.chassis }); return; }
       setUnknown(String(e.message) === "VEHICULE_INTROUVABLE" && !!target.chassis);
@@ -506,11 +508,11 @@ function StkVehicleModal({ target, onClose }) {
         <StkGuceHist d={d} />
       </>}
       {vue === "detail" && hors && <>
-        <div className="text-sm text-slate-600">Ce châssis n'est déclaré par aucun de nos parcs : voici ce que MMTE et le GUCE en disent.</div>
-        <StkPfDetail r={{ chassis: v.chassis, stock: {}, mmte: stkPfStocke(d.fiche, d.copie, "mmte") || { etat: "demande" }, guce: stkPfStocke(d.fiche, null, "guce") || { etat: "demande" } }} openVehicle={C.openVehicle} />
+        <StkFichePf d={d} />
         {!stkCfgExtra(C.settings).hidden.includes("vin") && <StkVinBox v={{ chassis: v.chassis }} />}
       </>}
       {vue === "detail" && !hors && <>
+      <StkFichePf d={d} />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Info l="Châssis" v={v.chassis} mono />
         <Info l="Marque" v={v.marque} /><Info l="Modèle" v={v.modele} /><Info l="Année" v={v.annee} />

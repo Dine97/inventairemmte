@@ -422,15 +422,16 @@ function StkPlatformSearch() {
   </>;
 }
 
-function StkPfDetail({ r, openVehicle, onRetry, run, ext }) {
+function StkPfDetail({ r, openVehicle, onRetry, run, ext, inFiche }) {
   const s = r.stock || {}, m = r.mmte || {}, g = r.guce || {};
   const KV = ({ o }) => <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-[12.5px]">{Object.entries(o || {}).filter(([, v]) => v !== "" && v != null).map(([k, v]) => <React.Fragment key={k}><dt className="text-slate-500">{k}</dt><dd className="font-semibold text-[#0B1F38] break-words">{v}</dd></React.Fragment>)}</dl>;
   const Box = ({ title, badge, children, tid }) => <div className="rounded-2xl border border-[#E1EAF4] bg-[#F7FAFE] p-3 space-y-2 min-w-0" data-testid={tid}><div className="flex items-center gap-2"><div className="font-extrabold text-[#123A66] text-sm uppercase tracking-wide flex-1">{title}</div>{badge}</div>{children}</div>;
   return <div className="space-y-3 pt-2" data-testid="bcr-detail">
-    <div className="flex items-center gap-2"><div className="font-plex-mono font-extrabold text-lg text-[#0B1F38] flex-1">{r.chassis}</div>{ext && <StkBtn small onClick={onRetry}>Relancer ce châssis</StkBtn>}</div>
+    {!inFiche && <div className="flex items-center gap-2"><div className="font-plex-mono font-extrabold text-lg text-[#0B1F38] flex-1">{r.chassis}</div>{ext && <StkBtn small onClick={onRetry}>Relancer ce châssis</StkBtn>}</div>}
     <div className="grid lg:grid-cols-3 gap-3">
-      <Box title="Nos stocks" tid="bcr-d-stock" badge={s.trouve ? <StkBadge tone="bg-emerald-50 text-emerald-800 border-emerald-200">{s.parc ? "Présent" : "Sorti"}</StkBadge> : r.stock ? <StkBadge tone="bg-slate-100 text-slate-700 border-slate-300">Inconnu</StkBadge> : null}>
-        {s.trouve ? <><KV o={{ Parc: s.parc || (s.sortie && s.sortie.parc ? `Sorti de ${s.sortie.parc}` : "Sorti"), "Au parc depuis": stkFmt(s.entry_date), Véhicule: [s.marque, s.modele, s.annee].filter(Boolean).join(" "), Navire: s.navire, Manifeste: s.manifeste, BL: s.bl, Arrivée: stkFmt(s.date_arrivee), "Dépôt MMTE": stkFmt(s.mmte_depot_date) }} /><StkBtn small onClick={() => openVehicle({ id: s.vehicle_id })}>Fiche du véhicule</StkBtn></> : <div className="text-sm text-slate-500">{r.stock ? `Ce châssis n'est dans aucun stock déclaré${s.suggestion ? ` (proche : ${s.suggestion})` : ""}.` : "…"}</div>}
+      <Box title="Nos stocks" tid="bcr-d-stock" badge={s.trouve ? <StkBadge tone="bg-emerald-50 text-emerald-800 border-emerald-200">{s.parc ? "Présent" : "Sorti"}</StkBadge> : r.stock ? <StkBadge tone="bg-rose-50 text-rose-800 border-rose-200">Pas dans nos stocks</StkBadge> : null}>
+        {s.trouve ? <><KV o={{ Parc: s.parc || (s.sortie && s.sortie.parc ? `Sorti de ${s.sortie.parc}` : "Sorti"), "Au parc depuis": stkFmt(s.entry_date), Véhicule: [s.marque, s.modele, s.annee].filter(Boolean).join(" "), Navire: s.navire, Manifeste: s.manifeste, BL: s.bl, Arrivée: stkFmt(s.date_arrivee), "Dépôt MMTE": stkFmt(s.mmte_depot_date) }} />{!inFiche && <StkBtn small onClick={() => openVehicle({ id: s.vehicle_id })}>Fiche du véhicule</StkBtn>}</> : r.stock ? <div className="text-sm space-y-1.5"><div className="text-[#0B1F38]">Ce châssis n'est déclaré dans aucun fichier de parc ni aucun manifeste de PTU.</div>
+          {s.suggestion && <div className="text-[12.5px] text-slate-600">Châssis proche dans nos stocks : <button type="button" className="font-plex-mono font-bold text-[#1B4F8C] underline" onClick={() => openVehicle({ chassis: s.suggestion })}>{s.suggestion}</button> (faute de frappe ?)</div>}</div> : <div className="text-sm text-slate-500">…</div>}
       </Box>
       <Box title="MMTE" tid="bcr-d-mmte" badge={<StkPfBadge r={m} />}>
         {m.message && <div className="text-xs text-rose-700">{m.message}</div>}
@@ -455,4 +456,33 @@ function StkPfDetail({ r, openVehicle, onRetry, run, ext }) {
       </Box>
     </div>
   </div>;
+}
+
+// 6.42 : la fiche véhicule reprend les blocs de la Recherche MMTE / GUCE (nos stocks, MMTE, GUCE), avec la même fraîcheur
+function StkFichePf({ d, onRead }) {
+  const C = React.useContext(StkCtx);
+  const ch = d.vehicle.chassis;
+  const [r, setR] = useState(() => ({ chassis: ch, stock: null, mmte: stkPfStocke(d.fiche, d.copie, "mmte") || { etat: "demande" }, guce: stkPfStocke(d.fiche, null, "guce") || { etat: "demande" } }));
+  useEffect(() => {
+    let vivant = true;
+    stkCall("lookup", { chassis: [ch] }).then((res) => { if (vivant) setR((x) => ({ ...x, stock: (res || [])[0] || { trouve: false } })); }).catch(() => vivant && setR((x) => ({ ...x, stock: { trouve: !d.vehicle.hors_stock } })));
+    const vieux = (k) => { const st = r[k]; return !st || st.etat === "demande" || st.copie || !st.lu_at || Date.now() - Date.parse(st.lu_at) > STK_PF_FRAIS; };
+    const aLire = ["mmte", "guce"].filter(vieux);
+    if (aLire.length) {
+      if (stkBcrVersion()) aLire.forEach(async (k) => {
+        setR((x) => ({ ...x, [k]: x[k] && x[k].etat === "trouve" ? { ...x[k], maj: true } : { etat: "encours" } }));
+        try {
+          const res = await stkBcrCall("search", { chassis: ch, sites: [k] }); const nv = res && res[k];
+          if (nv && ["trouve", "non_trouve"].includes(nv.etat)) {
+            if (vivant) setR((x) => ({ ...x, [k]: { ...nv, lu_at: new Date().toISOString() } }));
+            await stkCall("sync_report", { results: [{ chassis: ch, [k]: nv, want_mmte: k === "mmte", want_guce: k === "guce" }] }).catch(() => {});
+            onRead && onRead();
+          } else if (vivant) setR((x) => ({ ...x, [k]: x[k] && x[k].etat === "trouve" ? { ...x[k], maj: false } : nv || { etat: "demande" } }));
+        } catch (e) { if (vivant) setR((x) => ({ ...x, [k]: x[k] && x[k].etat === "trouve" ? { ...x[k], maj: false } : { etat: "demande" } })); }
+      });
+      else stkCall("sync_enqueue", { chassis: [ch], reason: "recherche" }).catch(() => {});
+    }
+    return () => { vivant = false; };
+  }, [ch]);
+  return <StkPfDetail r={r} openVehicle={C.openVehicle} inFiche />;
 }
