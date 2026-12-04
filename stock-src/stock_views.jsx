@@ -456,6 +456,7 @@ function StkVehicleModal({ target, onClose }) {
   const [raw, setRaw] = useState(false);
   const [unknown, setUnknown] = useState(false);
   const [vue, setVue] = useState(target.autoMmte ? "detail" : "frise");
+  const L = useStkFicheLecture(d, () => load());
   const today = stkToday();
   const load = async () => {
     try { setErr(""); const r = await stkCall("vehicle", target.id ? { id: target.id } : { chassis: target.chassis, hors_stock: !!target.horsStock }); setD(r);
@@ -502,17 +503,18 @@ function StkVehicleModal({ target, onClose }) {
       <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 w-fit" data-testid="fiche-vue">
         {[["frise", "Parcours"], ["detail", "Fiche détaillée"]].map(([k, l]) => <button key={k} type="button" onClick={() => setVue(k)} className={`text-sm px-3 py-1 rounded-lg ${vue === k ? "bg-white shadow-sm font-bold text-[#0B1F38]" : "text-slate-500"}`}>{l}</button>)}
       </div>
+      <StkFicheLectureBar L={L} />
       {vue === "frise" && <>
         <div className="text-sm text-slate-600">{[v.manifeste && `Manifeste ${v.manifeste}`, v.bl && `BL ${v.bl}`, v.navire].filter(Boolean).join(" · ")}</div>
         <StkFrise d={d} />
         <StkGuceHist d={d} />
       </>}
       {vue === "detail" && hors && <>
-        <StkFichePf d={d} />
+        <StkFichePf L={L} />
         {!stkCfgExtra(C.settings).hidden.includes("vin") && <StkVinBox v={{ chassis: v.chassis }} />}
       </>}
       {vue === "detail" && !hors && <>
-      <StkFichePf d={d} />
+      <StkFichePf L={L} />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Info l="Châssis" v={v.chassis} mono />
         <Info l="Marque" v={v.marque} /><Info l="Modèle" v={v.modele} /><Info l="Année" v={v.annee} />

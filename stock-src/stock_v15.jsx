@@ -459,30 +459,58 @@ function StkPfDetail({ r, openVehicle, onRetry, run, ext, inFiche }) {
 }
 
 // 6.42 : la fiche véhicule reprend les blocs de la Recherche MMTE / GUCE (nos stocks, MMTE, GUCE), avec la même fraîcheur
-function StkFichePf({ d, onRead }) {
-  const C = React.useContext(StkCtx);
-  const ch = d.vehicle.chassis;
-  const [r, setR] = useState(() => ({ chassis: ch, stock: null, mmte: stkPfStocke(d.fiche, d.copie, "mmte") || { etat: "demande" }, guce: stkPfStocke(d.fiche, null, "guce") || { etat: "demande" } }));
-  useEffect(() => {
-    let vivant = true;
-    stkCall("lookup", { chassis: [ch] }).then((res) => { if (vivant) setR((x) => ({ ...x, stock: (res || [])[0] || { trouve: false } })); }).catch(() => vivant && setR((x) => ({ ...x, stock: { trouve: !d.vehicle.hors_stock } })));
-    const vieux = (k) => { const st = r[k]; return !st || st.etat === "demande" || st.copie || !st.lu_at || Date.now() - Date.parse(st.lu_at) > STK_PF_FRAIS; };
+// 6.42.2 : lecture lancée à l'ouverture de la fiche (quel que soit l'onglet) et bouton « Lire maintenant »
+function useStkFicheLecture(d, onRead) {
+  const ch = d && d.vehicle ? d.vehicle.chassis : null;
+  const [r, setR] = useState(null);
+  const [etat, setEtat] = useState("");
+  const vivant = React.useRef(true);
+  useEffect(() => () => { vivant.current = false; }, []);
+  const lire = async (force, base) => {
+    const cur = base || r; if (!cur) return;
+    const vieux = (k) => { const st = cur[k]; return force || !st || st.etat === "demande" || st.copie || !st.lu_at || Date.now() - Date.parse(st.lu_at) > STK_PF_FRAIS; };
     const aLire = ["mmte", "guce"].filter(vieux);
-    if (aLire.length) {
-      if (stkBcrVersion()) aLire.forEach(async (k) => {
-        setR((x) => ({ ...x, [k]: x[k] && x[k].etat === "trouve" ? { ...x[k], maj: true } : { etat: "encours" } }));
-        try {
-          const res = await stkBcrCall("search", { chassis: ch, sites: [k] }); const nv = res && res[k];
-          if (nv && ["trouve", "non_trouve"].includes(nv.etat)) {
-            if (vivant) setR((x) => ({ ...x, [k]: { ...nv, lu_at: new Date().toISOString() } }));
-            await stkCall("sync_report", { results: [{ chassis: ch, [k]: nv, want_mmte: k === "mmte", want_guce: k === "guce" }] }).catch(() => {});
-            onRead && onRead();
-          } else if (vivant) setR((x) => ({ ...x, [k]: x[k] && x[k].etat === "trouve" ? { ...x[k], maj: false } : nv || { etat: "demande" } }));
-        } catch (e) { if (vivant) setR((x) => ({ ...x, [k]: x[k] && x[k].etat === "trouve" ? { ...x[k], maj: false } : { etat: "demande" } })); }
-      });
-      else stkCall("sync_enqueue", { chassis: [ch], reason: "recherche" }).catch(() => {});
+    if (!aLire.length) return;
+    if (!stkBcrVersion()) {
+      setEtat("demande");
+      stkCall("sync_enqueue", { chassis: [ch], reason: "recherche" }).catch(() => {});
+      return;
     }
-    return () => { vivant = false; };
+    setEtat("lecture");
+    await Promise.all(aLire.map(async (k) => {
+      setR((x) => ({ ...x, [k]: x[k] && x[k].etat === "trouve" ? { ...x[k], maj: true } : { etat: "encours" } }));
+      try {
+        const res = await stkBcrCall("search", { chassis: ch, sites: [k] }); const nv = res && res[k];
+        if (nv && ["trouve", "non_trouve"].includes(nv.etat)) {
+          if (vivant.current) setR((x) => ({ ...x, [k]: { ...nv, lu_at: new Date().toISOString() } }));
+          await stkCall("sync_report", { results: [{ chassis: ch, [k]: nv, want_mmte: k === "mmte", want_guce: k === "guce" }] }).catch(() => {});
+        } else if (vivant.current) setR((x) => ({ ...x, [k]: x[k] && x[k].etat === "trouve" ? { ...x[k], maj: false } : nv || { etat: "demande" } }));
+      } catch (e) {
+        if (vivant.current) setR((x) => ({ ...x, [k]: x[k] && x[k].etat === "trouve" ? { ...x[k], maj: false } : { etat: "erreur", message: String(e.message || e) === "DELAI" ? "Pas de réponse." : String(e.message || e) } }));
+      }
+    }));
+    if (vivant.current) { setEtat(""); onRead && onRead(); }
+  };
+  useEffect(() => {
+    if (!ch) return;
+    const base = { chassis: ch, stock: null, mmte: stkPfStocke(d.fiche, d.copie, "mmte") || { etat: "demande" }, guce: stkPfStocke(d.fiche, null, "guce") || { etat: "demande" } };
+    setR(base);
+    stkCall("lookup", { chassis: [ch] }).then((res) => { if (vivant.current) setR((x) => ({ ...x, stock: (res || [])[0] || { trouve: false } })); }).catch(() => vivant.current && setR((x) => ({ ...x, stock: { trouve: !d.vehicle.hors_stock } })));
+    lire(false, base);
   }, [ch]);
-  return <StkPfDetail r={r} openVehicle={C.openVehicle} inFiche />;
+  return { r, etat, lire: () => lire(true) };
+}
+function StkFicheLectureBar({ L }) {
+  if (!L || !L.r) return null;
+  const ext = !!stkBcrVersion();
+  const lu = (x) => (x && x.lu_at ? new Date(x.lu_at).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "pas encore lu");
+  return <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#3C3489]/20 bg-[#3C3489]/5 px-3 py-2 text-sm" data-testid="fiche-lecture">
+    <span className="flex-1 text-[#3C3489]">{L.etat === "lecture" ? <b>Lecture en cours dans MMTE et le GUCE…</b> : L.etat === "demande" ? <>Lecture demandée : la fiche s'affichera dès que la synchronisation l'aura lue.</> : <>MMTE : <b>{lu(L.r.mmte)}</b> · GUCE : <b>{lu(L.r.guce)}</b></>}</span>
+    {L.etat !== "lecture" && <StkBtn small kind={!L.r.mmte.lu_at || !L.r.guce.lu_at ? "primary" : undefined} onClick={L.lire} data-testid="fiche-lire"><RefreshCw size={14} /> {ext ? "Lire maintenant dans MMTE et le GUCE" : "Demander la lecture"}</StkBtn>}
+  </div>;
+}
+function StkFichePf({ L }) {
+  const C = React.useContext(StkCtx);
+  if (!L || !L.r) return <StkLoading />;
+  return <StkPfDetail r={L.r} openVehicle={C.openVehicle} inFiche />;
 }
