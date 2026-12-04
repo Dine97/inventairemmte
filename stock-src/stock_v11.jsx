@@ -524,7 +524,7 @@ function StkPtu({ ptuId: fixed }) {
           { key: "navire", label: "Navire", render: (r) => r.navire || "—" },
           { key: "date_arrivee", label: "Enregistré le", render: (r) => stkFmt(r.date_arrivee) },
           ...(ptu ? [] : [{ key: "ptu", label: "PTU", render: (r) => <span className="whitespace-nowrap">{r.ptu}</span> }]),
-          { key: "manifestes", label: "Manifestés", sort: (r) => (r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes), render: (r) => <span className="font-plex-mono">{r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes}</span> },
+          { key: "manifestes", label: "Manifestés", sort: (r) => (r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes), render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setOpen({ ...r, vue: "tous" }); }} className="font-plex-mono text-[#0B1F38] underline decoration-dotted" title="Voir tous les véhicules manifestés">{r.manifeste_mmte != null ? r.manifeste_mmte : r.manifestes}</button> },
           { key: "vus_a_quai", label: "VAQ", sort: (r) => (r.vus_a_quai == null ? -1 : r.vus_a_quai), render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setOpen({ ...r, vue: "vaq" }); }} className="font-plex-mono font-bold text-[#3C3489] underline decoration-dotted" title="Voir les véhicules vus à quai">{r.vus_a_quai != null ? r.vus_a_quai : r.manifestes}</button> },
           { key: "ecart", label: "Écart", sort: (r) => (r.ecart == null ? -1 : r.ecart), render: (r) => r.ecart ? <button type="button" onClick={(e) => { e.stopPropagation(); setOpen({ ...r, vue: "ecart" }); }} className="font-plex-mono text-rose-700 font-bold underline decoration-dotted" title="Voir les véhicules manifestés non vus à quai">{r.ecart}</button> : <span className="font-plex-mono text-slate-400">{r.ecart != null ? 0 : "—"}</span> },
           { key: "en_parc", label: "En parc", render: (r) => <span className="font-plex-mono text-emerald-700">{r.en_parc}</span> },
@@ -554,8 +554,8 @@ function StkPtuVehList({ rows, name }) {
   return <div className="space-y-3">
     <div className="flex flex-wrap gap-2">{Object.keys(STK_DEVENIR).filter((k) => counts[k]).map((k) => <button key={k} onClick={() => setDev(dev === k ? "" : k)} className={`px-3 py-1.5 rounded-lg text-sm font-bold border-2 ${dev === k ? "bg-[#123A66] text-white border-[#123A66]" : "bg-white text-slate-600 border-slate-200"}`}>{STK_DEVENIR[k].label} <span className="font-plex-mono">{counts[k]}</span></button>)}</div>
     <div className="flex flex-wrap gap-2"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer : châssis, marque, BL..." className={`${stkInput} flex-1 min-w-[180px]`} /><StkExportBar disabled={!list.length} onXlsx={() => exp("x")} onPdf={() => exp("p")} /></div>
-    <StkTable rows={list} rowKey={(r) => r.manifeste_id + "-" + r.vehicle_id} onRow={(r) => openVehicle({ id: r.vehicle_id })} empty="Aucun véhicule." columns={[
-      { key: "chassis", label: "Châssis", render: (r) => <span className="font-plex-mono font-bold text-[#0B1F38] whitespace-nowrap">{r.chassis}</span> },
+    <StkTable rows={list} rowKey={(r) => r.manifeste_id + "-" + r.vehicle_id} onRow={(r) => openVehicle(r.vehicle_id ? { id: r.vehicle_id } : { chassis: r.chassis, horsStock: true })} empty="Aucun véhicule." columns={[
+      { key: "chassis", label: "Châssis", render: (r) => <span className="font-plex-mono font-bold text-[#1B4F8C] underline decoration-dotted whitespace-nowrap" title="Ouvrir la fiche et le parcours MMTE / GUCE">{r.chassis}</span> },
       { key: "veh", label: "Véhicule", sort: (r) => stkVeh(r), render: (r) => stkVeh(r) || "—" },
       { key: "bl", label: "BL", render: (r) => r.bl || "—" },
       { key: "devenir", label: "Devenir", render: (r) => <span><StkBadge tone={STK_DEVENIR[r.devenir].tone}>{STK_DEVENIR[r.devenir].label}</StkBadge>{r.parc && <span className="block text-[11px] font-bold text-slate-600 mt-0.5">{r.parc}</span>}</span> },
@@ -568,7 +568,7 @@ function StkPtuManifestModal({ m, onClose, onChanged }) {
   const C = React.useContext(StkCtx);
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
-  const [vue, setVue] = useState(m.vue === "ecart" ? "ecart" : "vaq");
+  const [vue, setVue] = useState(["ecart", "tous"].includes(m.vue) ? m.vue : "vaq");
   const [k, setK] = useState(0), [lec, setLec] = useState("");
   useEffect(() => { setRows(null); stkCall("ptu_vehicules", { manifeste_id: m.id }).then(setRows).catch((e) => setErr(stkErrText(e))); }, [k]);
   const lire = async () => {
@@ -588,14 +588,13 @@ function StkPtuManifestModal({ m, onClose, onChanged }) {
       <div className="text-sm text-slate-600">Navire <b>{m.navire || "—"}</b> · arrivée le <b>{stkFmt(m.date_arrivee)}</b> · {m.manifestes} véhicule(s){m.file_name ? ` · fichier ${m.file_name}` : ""} · importé par {m.created_by} le {stkFmtTs(m.created_at)}</div>
       {err && <StkMsg tone="err">{err}</StkMsg>}
       {m.source === "cvq" && <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="ptu-man-vues">
-        <span className="text-slate-600">MMTE : <b>{m.manifeste_mmte != null ? m.manifeste_mmte : "—"}</b> manifestés</span>
-        {[["vaq", `VAQ (${m.vus_a_quai != null ? m.vus_a_quai : m.manifestes})`], ["ecart", `Écart (${m.ecart || 0})`]].map(([k, l]) => <button key={k} type="button" onClick={() => setVue(k)} className={`px-3 py-1.5 rounded-lg font-bold border-2 ${vue === k ? (k === "ecart" ? "bg-rose-700 text-white border-rose-700" : "bg-[#3C3489] text-white border-[#3C3489]") : "bg-white text-slate-600 border-slate-200"}`}>{l}</button>)}
+        {[["tous", `Manifestés (${m.manifeste_mmte != null ? m.manifeste_mmte : m.manifestes})`], ["vaq", `VAQ (${m.vus_a_quai != null ? m.vus_a_quai : m.manifestes})`], ["ecart", `Écart (${m.ecart || 0})`]].map(([k, l]) => <button key={k} type="button" onClick={() => setVue(k)} className={`px-3 py-1.5 rounded-lg font-bold border-2 ${vue === k ? (k === "ecart" ? "bg-rose-700 text-white border-rose-700" : k === "tous" ? "bg-[#0B1F38] text-white border-[#0B1F38]" : "bg-[#3C3489] text-white border-[#3C3489]") : "bg-white text-slate-600 border-slate-200"}`}>{l}</button>)}
       </div>}
       {m.source === "cvq" && stkCan(C, "manifestes") && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#3C3489]/20 bg-[#3C3489]/5 px-3 py-2 text-sm" data-testid="ptu-man-lire">
         <span className="flex-1 text-[#3C3489]">{lec ? <b>{lec}</b> : manque ? <>La liste des <b>{vq}</b> véhicules vus à quai n'est pas encore lue : lisez-la maintenant, ou attendez la lecture du CVQ en cours (les plus récents d'abord).</> : "Listes lues dans le CVQ de MMTE."}</span>
         {!lec && <StkBtn small kind={manque ? "primary" : undefined} onClick={lire}><RefreshCw size={14} /> {manque ? "Lire maintenant dans MMTE" : "Relire ce manifeste"}</StkBtn>}
       </div>}
-      {vue === "ecart" ? <StkPtuEcarts key={k} manifesteId={m.id} n={m.ecart || 0} name={`Ecart_${m.numero}`} /> : !rows ? <StkLoading /> : <StkPtuVehList rows={rows} name={`VAQ_${m.numero}`} />}
+      {vue === "tous" ? (!rows ? <StkLoading /> : <StkPtuManifestes key={k} manifesteId={m.id} vaq={rows} name={`Manifestes_${m.numero}`} />) : vue === "ecart" ? <StkPtuEcarts key={k} manifesteId={m.id} n={m.ecart || 0} name={`Ecart_${m.numero}`} /> : !rows ? <StkLoading /> : <StkPtuVehList rows={rows} name={`VAQ_${m.numero}`} />}
     </div>
   </StkModal>;
 }
@@ -616,8 +615,8 @@ function StkPtuEcarts({ manifesteId, ptuId, ids, n, name }) {
     {!rows.length && n > 0 ? <StkMsg tone="info">Écart de {n} véhicule(s) selon MMTE : la liste des châssis n'est pas encore lue{manifesteId ? " : bouton « Lire maintenant dans MMTE » ci-dessus, ou attendez la lecture du CVQ en cours" : " : elle arrive avec la lecture du CVQ en cours (les manifestes les plus récents d'abord)"}.</StkMsg> : <>
       <div className="text-xs text-slate-500">Véhicules manifestés dans MMTE sans coche « vu à quai » (CVQ), lus dans la page Châssis de MMTE.</div>
       <div className="flex flex-wrap gap-2"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer : châssis, BL..." className={`${stkInput} flex-1 min-w-[180px]`} /><StkExportBar disabled={!list.length} onXlsx={() => exp("x")} onPdf={() => exp("p")} /></div>
-      <StkTable rows={list} rowKey={(r) => r.manifeste_id + "-" + r.chassis} onRow={(r) => r.vehicle_id && openVehicle({ id: r.vehicle_id })} empty="Aucun véhicule en écart." columns={[
-        { key: "chassis", label: "Châssis", render: (r) => <span className="font-plex-mono font-bold text-[#0B1F38] whitespace-nowrap">{r.chassis}</span> },
+      <StkTable rows={list} rowKey={(r) => r.manifeste_id + "-" + r.chassis} onRow={(r) => openVehicle(r.vehicle_id ? { id: r.vehicle_id } : { chassis: r.chassis, horsStock: true })} empty="Aucun véhicule en écart." columns={[
+        { key: "chassis", label: "Châssis", render: (r) => <span className="font-plex-mono font-bold text-[#1B4F8C] underline decoration-dotted whitespace-nowrap" title="Ouvrir la fiche et le parcours MMTE / GUCE">{r.chassis}</span> },
         ...(manifesteId ? [] : [{ key: "numero_manifeste", label: "Manifeste", render: (r) => <span className="font-plex-mono whitespace-nowrap">{r.numero_manifeste}</span> }, { key: "navire", label: "Navire" }]),
         { key: "bl", label: "BL", render: (r) => r.bl || "—" },
         { key: "besc", label: "BESC", render: (r) => r.besc || "—" },
@@ -625,6 +624,33 @@ function StkPtuEcarts({ manifesteId, ptuId, ids, n, name }) {
         { key: "parc", label: "Dans nos stocks", render: (r) => r.parc ? <StkBadge tone="bg-emerald-50 text-emerald-800 border-emerald-200">Présent · {r.parc}</StkBadge> : r.vehicle_id ? <StkBadge tone="bg-slate-100 text-slate-600 border-slate-300">Connu, sans séjour en cours</StkBadge> : <StkBadge tone="bg-rose-50 text-rose-800 border-rose-200">Inconnu</StkBadge> },
       ]} />
     </>}
+  </div>;
+}
+// 6.40 : tous les véhicules manifestés (vus à quai + écart), chaque châssis ouvre sa fiche et son parcours MMTE / GUCE
+function StkPtuManifestes({ manifesteId, vaq, name }) {
+  const { openVehicle } = React.useContext(StkCtx);
+  const [ec, setEc] = useState(null);
+  const [err, setErr] = useState("");
+  const [q, setQ] = useState(""), [f, setF] = useState("");
+  useEffect(() => { stkCall("ptu_ecarts", { manifeste_id: manifesteId }).then((r) => setEc(r || [])).catch((e) => setErr(stkErrText(e))); }, [manifesteId]);
+  if (err) return <StkMsg tone="err">{err}</StkMsg>;
+  if (!ec) return <StkLoading />;
+  const vus = new Set(vaq.map((r) => r.chassis));
+  const all = [...vaq.map((r) => ({ ...r, cvq: "vaq", stock: r.parc ? "Présent · " + r.parc : STK_DEVENIR[r.devenir] ? STK_DEVENIR[r.devenir].label : "" })),
+    ...ec.filter((r) => !vus.has(r.chassis)).map((r) => ({ ...r, cvq: "ecart", stock: r.parc ? "Présent · " + r.parc : r.vehicle_id ? "Connu, sans séjour en cours" : "Hors de nos stocks" }))];
+  const list = stkFilterRows(all.filter((r) => !f || r.cvq === f), q);
+  const cols = [{ h: "Châssis", k: "chassis", w: 22 }, { h: "CVQ", x: (r) => (r.cvq === "vaq" ? "Vu à quai" : "Écart"), w: 12 }, { h: "BL", k: "bl" }, { h: "Dans nos stocks", k: "stock", w: 26 }];
+  const exp = (k) => { const meta = [`Véhicules manifestés · édité le ${stkFmt(stkToday())}`]; if (k === "x") stkExportXlsx(name, name.replace(/_/g, " "), meta, cols, list); else stkPrintPdf(name.replace(/_/g, " "), meta, cols, list); };
+  return <div className="space-y-3" data-testid="ptu-manifestes">
+    <div className="flex flex-wrap gap-2">{[["", `Tous ${all.length}`], ["vaq", `Vus à quai ${all.filter((r) => r.cvq === "vaq").length}`], ["ecart", `Écart ${all.filter((r) => r.cvq === "ecart").length}`]].map(([k, l]) => <button key={k} type="button" onClick={() => setF(k)} className={`px-3 py-1.5 rounded-lg text-sm font-bold border-2 ${f === k ? "bg-[#123A66] text-white border-[#123A66]" : "bg-white text-slate-600 border-slate-200"}`}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer : châssis, BL..." className={`${stkInput} flex-1 min-w-[180px]`} /><StkExportBar disabled={!list.length} onXlsx={() => exp("x")} onPdf={() => exp("p")} /></div>
+    <div className="text-xs text-slate-500">Cliquez sur un châssis pour ouvrir sa fiche et son parcours MMTE / GUCE, même s'il n'est dans aucun de nos parcs.</div>
+    <StkTable rows={list} rowKey={(r) => r.cvq + "-" + r.chassis} onRow={(r) => openVehicle(r.vehicle_id ? { id: r.vehicle_id } : { chassis: r.chassis, horsStock: true })} empty="Aucun véhicule." columns={[
+      { key: "chassis", label: "Châssis", render: (r) => <span className="font-plex-mono font-bold text-[#1B4F8C] underline decoration-dotted whitespace-nowrap">{r.chassis}</span> },
+      { key: "cvq", label: "CVQ", render: (r) => r.cvq === "vaq" ? <StkBadge tone="bg-[#3C3489]/10 text-[#3C3489] border-[#3C3489]/30">Vu à quai</StkBadge> : <StkBadge tone="bg-rose-50 text-rose-800 border-rose-200">Écart</StkBadge> },
+      { key: "bl", label: "BL", render: (r) => r.bl || "—" },
+      { key: "stock", label: "Dans nos stocks", render: (r) => r.stock || "—" },
+    ]} />
   </div>;
 }
 function StkPtuListeModal({ kind, ptuId, ids, n, onClose }) {

@@ -133,7 +133,7 @@ function StkFrise({ d, onPdf }) {
   const pill = (bg, fg, l) => <span className="text-[11px] px-2 py-0.5 rounded-md ml-1.5 whitespace-nowrap" style={{ background: bg, color: fg }}>{l}</span>;
   const pdf = () => {
     const cols = [{ h: "Date", x: (e) => stkFmt(e.date) + (e.heure ? " " + e.heure : ""), w: 16 }, { h: "Étape", k: "titre", w: 34 }, { h: "Source", x: (e) => STK_FR_SRC[e.src].label || "Situation", w: 14 }, { h: "Détails", k: "details", w: 60 }, { h: "Contrôle MMTE", x: (e) => (e.ctl ? e.ctl.label : ""), w: 20 }];
-    const fin = present ? `Au ${d.parc ? d.parc.name : ""} depuis ${sit.sejour != null ? sit.sejour : "?"} jours · dépôt ${stkFmt(sit.depot) || "—"}` : `Sorti${lastOut ? " le " + stkFmt(lastOut.exit_date) : ""}`;
+    const fin = v.hors_stock ? "hors de nos stocks" : present ? `Au ${d.parc ? d.parc.name : ""} depuis ${sit.sejour != null ? sit.sejour : "?"} jours · dépôt ${stkFmt(sit.depot) || "—"}` : `Sorti${lastOut ? " le " + stkFmt(lastOut.exit_date) : ""}`;
     stkPrintPdf(`Parcours du véhicule ${v.chassis}`, [`${stkVeh(v) || ""} · Manifeste ${v.manifeste || "—"} · BL ${v.bl || "—"} · ${v.navire || ""}`, `Situation au ${stkFmt(today)} : ${fin}`], cols, ev);
   };
   return <div className="rounded-2xl border border-slate-200 bg-white p-4" data-testid="frise">

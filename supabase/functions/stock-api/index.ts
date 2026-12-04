@@ -651,6 +651,18 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     let v: any;
     if (p.id) v = must(await sb.from("vehicles").select("*").eq("id", Number(p.id)).maybeSingle());
     else v = must(await sb.from("vehicles").select("*").eq("chassis", String(p.chassis || "").toUpperCase().replace(/[\s\-\.\/]/g, "")).maybeSingle());
+    if (!v && p.hors_stock) {
+      // 6.40 : châssis d'un manifeste absent de nos stocks — fiche et parcours MMTE / GUCE quand même
+      const ch = String(p.chassis || "").toUpperCase().replace(/^NON-D[ÉE]BARQU[ÉE]-/, "").replace(/[\s\-\.\/_*]/g, "");
+      if (ch.length < 6) throw new ApiError("CHASSIS_INVALIDE");
+      const [fiche, copie] = await Promise.all([
+        sb.from("sync_chassis").select("mmte,guce,mmte_at,guce_at").eq("chassis", ch).maybeSingle().then(must),
+        sb.from("mmte_chassis").select("manifeste,bl,enreg,depot,cvq,besc,vu_at").eq("chassis", ch).maybeSingle().then(must),
+      ]) as any[];
+      const vh = { id: null, chassis: ch, hors_stock: true, current_parc_id: null, manifeste: (copie && copie.manifeste) || null, bl: (copie && copie.bl) || null,
+        date_arrivee: (copie && copie.enreg) || null, date_arrivee_src: copie && copie.enreg ? "mmte" : null, mmte_depot_date: (copie && copie.depot) || null, data: {} };
+      return { vehicle: vh, parc: null, stays: [], imports: [], history: [], fiche, copie, registres: [], parcs_copies: [] };
+    }
     if (!v) throw new ApiError("VEHICULE_INTROUVABLE", 404);
     const stays = must(await sb.from("v_stays").select("*").eq("vehicle_id", v.id).order("entry_date").order("stay_id"));
     const impIds = [...new Set((stays as any[]).flatMap((s) => [s.entry_import_id, s.exit_import_id]).filter(Boolean))];

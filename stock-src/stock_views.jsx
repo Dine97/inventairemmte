@@ -455,7 +455,9 @@ function StkVehicleModal({ target, onClose }) {
   const [vue, setVue] = useState(target.autoMmte ? "detail" : "frise");
   const today = stkToday();
   const load = async () => {
-    try { setErr(""); setD(await stkCall("vehicle", target.id ? { id: target.id } : { chassis: target.chassis })); }
+    try { setErr(""); const r = await stkCall("vehicle", target.id ? { id: target.id } : { chassis: target.chassis, hors_stock: !!target.horsStock }); setD(r);
+      // 6.40 : châssis hors de nos stocks jamais lu (ou lu il y a plus de 12 h) → demandé à la synchronisation
+      if (r.vehicle && r.vehicle.hors_stock) { const f = r.fiche || {}, vieux = (t) => !t || Date.now() - new Date(t).getTime() > 12 * 3600e3; if (vieux(f.mmte_at) || vieux(f.guce_at)) stkCall("sync_enqueue", { chassis: [r.vehicle.chassis], reason: "recherche" }).catch(() => {}); } }
     catch (e) {
       if (target.fallbackSearch && String(e.message) === "VEHICULE_INTROUVABLE") { onClose(); C.go("search", { q: target.chassis }); return; }
       setUnknown(String(e.message) === "VEHICULE_INTROUVABLE" && !!target.chassis);
@@ -466,6 +468,7 @@ function StkVehicleModal({ target, onClose }) {
   const v = d && d.vehicle;
   const sit = v ? stkSit(v, today, cfg) : null;
   const present = v && v.current_parc_id;
+  const hors = !!(v && v.hors_stock);
   const impName = (id) => { const i = d && d.imports.find((x) => x.id === id); return i ? `${i.file_name || "fichier"} (stock du ${stkFmt(i.stock_date)})` : ""; };
   const openFile = async (f) => { try { const r = await stkCall("file_url", { path: f.path }); window.open(r.url, "_blank", "noopener"); } catch (e) { alert(stkErrText(e)); } };
   const act = async (action, params, confirmText) => {
@@ -479,7 +482,7 @@ function StkVehicleModal({ target, onClose }) {
     stkPrintPdf(`Fiche véhicule ${v.chassis}`, [`${stkVeh(v)} · Navire ${v.navire || "—"} · Arrivée ${stkFmt(v.date_arrivee) || "—"}${cfg.transfert && v.date_transfert ? " · Transfert " + stkFmt(v.date_transfert) : ""} · Dépôt ${stkFmt(sit.depot) || "—"}`, `Parc actuel : ${d.parc ? d.parc.name : "sorti"} · Manifeste ${v.manifeste || "—"} · BL ${v.bl || "—"}`], cols, d.stays, false);
   };
   return <StkModal wide title={v ? <span>Fiche véhicule · <span className="font-plex-mono">{v.chassis}</span></span> : "Fiche véhicule"} onClose={onClose}
-    footer={v && <>
+    footer={v && hors ? <StkBtn small kind="primary" onClick={onClose}>Fermer</StkBtn> : v && <>
       {isAdmin && <StkBtn small kind="danger" onClick={() => act("vehicle_delete", { id: v.id }, "Mettre ce véhicule à la corbeille ? (restaurable depuis l'administration)").then(onClose)}><Trash2 size={15} /> Supprimer</StkBtn>}
       {isAdmin && <StkBtn small onClick={() => setEdit(true)}><StkIc.Edit size={15} /> Modifier la fiche</StkBtn>}
       <StkFollowBtn vehicleId={v.id} />
@@ -491,7 +494,7 @@ function StkVehicleModal({ target, onClose }) {
     {v && <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <div className="text-xl font-semibold text-[#0B1F38] mr-2">{stkVeh(v) || "Véhicule"}</div>
-        {present ? <StkBadge tone={STK_SIT_TONE[sit.code]}>{sit.label}{sit.restant != null ? (sit.restant > 0 ? ` · ${sit.restant} j restants` : ` · depuis ${-sit.restant} j`) : ""}</StkBadge> : <StkBadge tone={STK_SIT_TONE.sorti}>Sorti du parc</StkBadge>}
+        {hors ? <StkBadge tone="bg-slate-100 text-slate-700 border-slate-300">Hors de nos stocks</StkBadge> : present ? <StkBadge tone={STK_SIT_TONE[sit.code]}>{sit.label}{sit.restant != null ? (sit.restant > 0 ? ` · ${sit.restant} j restants` : ` · depuis ${-sit.restant} j`) : ""}</StkBadge> : <StkBadge tone={STK_SIT_TONE.sorti}>Sorti du parc</StkBadge>}
         {d.parc && <StkBadge tone="bg-[#EAF1FA] text-[#123A66] border-[#C9DBEF]">Parc actuel : {d.parc.name}</StkBadge>}
       </div>
       <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 w-fit" data-testid="fiche-vue">
@@ -501,7 +504,12 @@ function StkVehicleModal({ target, onClose }) {
         <div className="text-sm text-slate-600">{[v.manifeste && `Manifeste ${v.manifeste}`, v.bl && `BL ${v.bl}`, v.navire].filter(Boolean).join(" · ")}</div>
         <StkFrise d={d} />
       </>}
-      {vue === "detail" && <>
+      {vue === "detail" && hors && <>
+        <div className="text-sm text-slate-600">Ce châssis n'est déclaré par aucun de nos parcs : voici ce que MMTE et le GUCE en disent.</div>
+        <StkPfDetail r={{ chassis: v.chassis, stock: {}, mmte: stkPfStocke(d.fiche, d.copie, "mmte") || { etat: "demande" }, guce: stkPfStocke(d.fiche, null, "guce") || { etat: "demande" } }} openVehicle={C.openVehicle} />
+        {!stkCfgExtra(C.settings).hidden.includes("vin") && <StkVinBox v={{ chassis: v.chassis }} />}
+      </>}
+      {vue === "detail" && !hors && <>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Info l="Châssis" v={v.chassis} mono />
         <Info l="Marque" v={v.marque} /><Info l="Modèle" v={v.modele} /><Info l="Année" v={v.annee} />
