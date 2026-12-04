@@ -338,11 +338,19 @@ async function syncRun(kind, opts = {}) {
   clearInterval(syncKeep); syncKeep = setInterval(() => { chrome.runtime.getPlatformInfo(() => {}); }, 20000);
   const lines = []; const log = (t) => { lines.push(`${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} ${t}`); };
   const sum = {}; let status = "ok"; let start = null; let mmteLu = false; let raisonFond = "";
+  // 1.9.7 : journal et résumé envoyés pendant la synchronisation (toutes les 30 s), pas seulement à la fin
+  let progT = null;
+  const progress = () => { if (start && start.run_id) syncApi("sync_run_progress", { run_id: start.run_id, summary: sum, log: lines }).catch(() => {}); };
+  if (kind !== "continu") progT = setInterval(progress, 30000);
   try {
     start = await syncApi("sync_run_start", { kind, version: chrome.runtime.getManifest().version });
     const m = await syncSession("mmte", cfg); log(`MMTE : ${m.msg}`);
     const g = await syncSession("guce", cfg); log(`GUCE : ${g.msg}`);
     const ses = { mmte: m.ok, guce: g.ok };
+    syncRunning.ses = { mmte: m.ok, guce: g.ok, mmteMsg: m.ok ? "" : m.msg, guceMsg: g.ok ? "" : g.msg };
+    progress();
+    // MMTE refusé (mot de passe changé ou expiré ?) : message Windows tout de suite
+    if (!m.ok && kind !== "continu" && /refus|identifiant|mot de passe/i.test(m.msg || "")) { try { chrome.notifications.create("bc-mmte-" + Date.now(), { type: "basic", iconUrl: "icone128.png", title: "MMTE refuse la connexion", message: "Vérifiez votre identifiant et votre mot de passe MMTE (ouvrez MMTE dans Chrome), puis corrigez-les dans les réglages de l'extension. La synchronisation continue avec le GUCE seulement.", priority: 2 }); } catch (e) {} }
     if (!m.ok && !g.ok) throw new Error("Ni MMTE ni le GUCE ne sont accessibles (VPN non connecté ?).");
     if (!m.ok || !g.ok) status = "partielle";
     if (m.ok && kind !== "continu" && kind !== "fond") {
@@ -372,6 +380,7 @@ async function syncRun(kind, opts = {}) {
     else await syncQueue(ses, log, sum, { cfg, backfill: kind === "manuel" ? 200 : 0, budget: kind === "continu" ? 4 * 60e3 : 45 * 60e3 }); // hors lecture de fond : châssis demandés seulement
   } catch (e) { status = "erreur"; log("Erreur : " + (e.message || e)); }
   const ended = new Date().toISOString();
+  clearInterval(progT);
   if (start && start.run_id && (kind !== "continu" || lines.length > 2 || status !== "ok")) await syncApi("sync_run_end", { run_id: start.run_id, status, summary: sum, log: lines }).catch(() => {});
   const last = { kind, status, started: syncRunning.started, ended, summary: sum, log: lines.slice(-12), raison: raisonFond || "" };
   const suite = syncRunning && syncRunning.interrompre && syncRunning.interrompre !== "stop" ? { kind: syncRunning.interrompre, mode: syncRunning.suiteMode } : null;

@@ -249,7 +249,7 @@ async function specsEnrich(maxVins: number) {
 async function recaleDates(chassis?: string[] | null) {
   try { await sb.rpc("stock_mmte_dates_chassis", { p_chassis: chassis && chassis.length ? chassis.slice(0, 8000) : null }); } catch (_e) { /* jamais bloquant */ }
 }
-const SYNC_ACTIONS = new Set(["mmte_chassis_save", "mmte_registre_copie_save", "mmte_registre_copie", "sync_progress_get", "sync_progress_set", "mmte_kpis_save", "mmte_manifestes_save", "sync_run_start", "sync_run_end", "sync_next", "sync_report", "ptu_cvq_save", "ptu_cvq_state", "mmte_registres", "mmte_registres_save", "mmte_totaux_save", "mmte_sync"]);
+const SYNC_ACTIONS = new Set(["sync_run_progress", "mmte_chassis_save", "mmte_registre_copie_save", "mmte_registre_copie", "sync_progress_get", "sync_progress_set", "mmte_kpis_save", "mmte_manifestes_save", "sync_run_start", "sync_run_end", "sync_next", "sync_report", "ptu_cvq_save", "ptu_cvq_state", "mmte_registres", "mmte_registres_save", "mmte_totaux_save", "mmte_sync"]);
 async function sha256hex(t: string) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""); }
 async function identifySync(key: string): Promise<Who & { syncId: number }> {
   if (key.length < 40) throw new ApiError("CLE_POSTE_INVALIDE", 401);
@@ -361,6 +361,13 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
     const log = (Array.isArray(p.log) ? p.log : []).slice(-300).map((l: unknown) => cutS(l, 300));
     must(await sb.from("sync_runs").update({ ended_at: new Date().toISOString(), status: ["ok", "erreur", "partielle", "interrompue"].includes(p.status) ? p.status : "ok", summary: p.summary && typeof p.summary === "object" ? p.summary : null, log }).eq("id", Number(p.run_id)).eq("key_id", who.syncId));
+    return { ok: true };
+  },
+  // 6.37 : avancement d'une synchronisation en cours (journal et résumé visibles pendant qu'elle tourne)
+  async sync_run_progress(p, who: any) {
+    if (!who.syncId) throw new ApiError("NON_AUTORISE", 403);
+    const log = (Array.isArray(p.log) ? p.log : []).slice(-300).map((l: unknown) => cutS(l, 300));
+    must(await sb.from("sync_runs").update({ summary: p.summary && typeof p.summary === "object" ? p.summary : null, log }).eq("id", Number(p.run_id)).eq("key_id", who.syncId).eq("status", "en_cours"));
     return { ok: true };
   },
   async sync_next(p, who: any) {
@@ -515,13 +522,16 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
   async sync_status() {
     const runs = must(await sb.from("sync_runs").select("id,poste,kind,version,started_at,ended_at,status,summary,log").order("started_at", { ascending: false }).limit(15));
     const keys = must(await sb.from("sync_keys").select("id,poste,created_by,created_at,last_seen").is("revoked_at", null));
-    const q = must(await sb.from("sync_queue").select("reason,priority").is("done_at", null).limit(5000)) as any[];
-    const par: Record<string, number> = {}; q.forEach((x) => (par[x.reason] = (par[x.reason] || 0) + 1));
+    // 6.37 : nombres exacts (la lecture de lignes était limitée à 1 000 par le serveur)
+    const par: Record<string, number> = {};
+    for (const reason of ["recherche", "import", "cvq", "manuel", "fiche", "rattrapage"]) { const { count } = await sb.from("sync_queue").select("chassis", { count: "exact", head: true }).is("done_at", null).eq("reason", reason); if (count) par[reason] = count; }
+    const { count: qTotal } = await sb.from("sync_queue").select("chassis", { count: "exact", head: true }).is("done_at", null);
+    const reste = (qTotal || 0) - Object.values(par).reduce((a, b) => a + b, 0); if (reste > 0) par.autres = reste;
     const cov = must(await sb.rpc("stock_sync_couverture")) as any;
     const prog = must(await sb.from("sync_progress").select("key,value,at").in("key", ["chassis"])) as any[];
     const { count: copie } = await sb.from("mmte_chassis").select("chassis", { count: "exact", head: true });
     const { count: regl } = await sb.from("mmte_registre_lignes").select("chassis", { count: "exact", head: true });
-    return { runs, keys, file: { total: q.length, par }, couverture: cov, copie: { chassis: copie || 0, registres: regl || 0, avancement: (prog.find((x) => x.key === "chassis") || {}).value || null } };
+    return { runs, keys, file: { total: qTotal || 0, par }, couverture: cov, copie: { chassis: copie || 0, registres: regl || 0, avancement: (prog.find((x) => x.key === "chassis") || {}).value || null } };
   },
   async chassis_info(p, who: any) {
     const ch = String(p.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "");

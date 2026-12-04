@@ -1,4 +1,4 @@
-Bénin Control — Recherche MMTE et GUCE (extension Chrome) — version 1.9.6
+Bénin Control — Recherche MMTE et GUCE (extension Chrome) — version 1.9.7
 =========================================================================
 
 À quoi elle sert
@@ -42,7 +42,7 @@ Mise à jour
 -----------
 Remplacez le contenu du dossier par la nouvelle version (mêmes fichiers, au même endroit), puis dans
 chrome://extensions cliquez sur la flèche « Actualiser » de l'extension, et actualisez la page de
-l'application. Le badge doit afficher la nouvelle version (v1.9.6).
+l'application. Le badge doit afficher la nouvelle version (v1.9.7).
 
 Si MMTE ou le GUCE changent leurs écrans, la lecture peut cesser de fonctionner
 (« Page indisponible » ou « Erreur ») : il faudra alors une nouvelle version de l'extension.
@@ -86,3 +86,7 @@ Nouveautés 1.9.6
 - L'écran de synchronisation montre l'étape en cours (CVQ, registres, tableau de bord, fiches et copie).
 - Un message Windows s'affiche à la fin ou à l'arrêt de chaque synchronisation, même si l'application est fermée
   (Chrome doit rester ouvert). À l'installation, Chrome demande l'autorisation d'afficher des notifications.
+
+Nouveautés 1.9.7
+- Le journal et les chiffres de la synchronisation se mettent à jour pendant qu'elle tourne (toutes les 30 secondes).
+- Si MMTE refuse la connexion (mot de passe changé ou expiré), un message Windows le signale tout de suite.

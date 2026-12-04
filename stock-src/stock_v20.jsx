@@ -139,7 +139,7 @@ function StkSyncScreen() {
     {err && <StkMsg tone="err">{err}</StkMsg>}
     {!d ? <StkLoading /> : <div className="space-y-4" data-testid="sync-screen">
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-        {kpi("Dernière synchronisation", lastFull ? `${stkSyncWhen(lastFull.ended_at)} ${lastFull.status === "ok" ? "✔" : "⚠"}` : "jamais", lastFull && lastFull.status === "ok" ? "text-emerald-700" : "text-amber-700")}
+        {running ? kpi("Synchronisation", `en cours depuis ${stkSyncWhen(ext.running.started)}`, "text-emerald-700") : kpi("Dernière synchronisation", lastFull ? `${stkSyncWhen(lastFull.ended_at)} ${lastFull.status === "ok" ? "✔" : "⚠"}` : "jamais", lastFull && lastFull.status === "ok" ? "text-emerald-700" : "text-amber-700")}
         {kpi("Prochaine", next)}
         {kpi("Véhicules avec fiche MMTE", `${fmt(cov.mmte)} / ${fmt(cov.presents)}`, "text-[#3C3489]")}
         {kpi("Avec fiche GUCE", fmt(cov.guce), "text-[#3C3489]")}
@@ -182,7 +182,7 @@ function StkSyncScreen() {
         <StkCard className="p-4">
           <div className="font-bold text-[#0B1F38] mb-2">Journal</div>
           {!runs.length ? <div className="text-sm text-slate-500">Aucune synchronisation pour l'instant.</div> : runs.map((r) => <div key={r.id} className="py-2 border-b border-slate-100 text-sm">
-            <button type="button" className="w-full text-left flex items-center gap-2" onClick={() => setOpen(open === r.id ? null : r.id)}><i className={`inline-block w-2.5 h-2.5 rounded-full ${tone(r.status)}`} /><b className="text-[#0B1F38]">{stkSyncWhen(r.started_at)}</b><span>{kindL[r.kind] || r.kind}</span><span className="text-slate-500 truncate flex-1">{r.summary && r.summary.fiches ? `${r.summary.fiches.mmte} MMTE · ${r.summary.fiches.guce} GUCE` : ""}{r.summary && r.summary.cvq ? ` · CVQ ${r.summary.cvq.entrees} entrées` : ""}{r.summary && r.summary.copie ? ` · copie ${fmt(r.summary.copie.lignes)} lignes` : ""}</span><span className="text-xs text-slate-400">{r.status}</span></button>
+            <button type="button" className="w-full text-left flex items-center gap-2" onClick={() => setOpen(open === r.id ? null : r.id)}><i className={`inline-block w-2.5 h-2.5 rounded-full ${tone(r.status)}`} /><b className="text-[#0B1F38]">{stkSyncWhen(r.started_at)}</b><span>{kindL[r.kind] || r.kind}</span><span className="text-slate-500 truncate flex-1">{r.summary && r.summary.fiches ? `${r.summary.fiches.mmte} MMTE · ${r.summary.fiches.guce} GUCE` : ""}{r.summary && r.summary.cvq ? ` · CVQ ${r.summary.cvq.entrees} entrées` : ""}{r.summary && r.summary.copie ? ` · copie ${fmt(r.summary.copie.lignes)} lignes` : ""}</span><span className="text-xs text-slate-400">{r.status === "en_cours" ? "en cours…" : r.status}</span></button>
             {open === r.id && <pre className="mt-1 whitespace-pre-wrap text-[12px] bg-[#F8FAFD] rounded-lg p-2 text-slate-700">{(r.log || []).join("\n") || "—"}</pre>}
           </div>)}
         </StkCard>
@@ -239,8 +239,13 @@ function StkSyncEnCours({ run, d, onStop, busy }) {
   return <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-2" data-testid="sync-encours">
     <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /><b className="text-[#0B1F38] flex-1">Synchronisation en cours{run.kind === "fond" ? " (lecture de fond)" : ""}</b><span className="text-xs text-slate-500">{titre}</span></div>
     {run.phase && <div className="flex flex-wrap items-center gap-1 text-[11px]" data-testid="sync-phases">{[["connexion", "Connexions"], ["cvq", "CVQ des PTU"], ["registres", "Registres"], ["mmte", "Tableau de bord MMTE"], ["lecture", "Fiches et copie"]].map(([k, l], i, arr) => {
-      const cur = arr.findIndex((x) => x[0] === run.phase), etat = i < cur ? "fait" : i === cur ? "encours" : "attente";
-      return <React.Fragment key={k}>{i > 0 && <span className="text-slate-300">›</span>}<span className={`px-2 py-0.5 rounded-md border ${etat === "fait" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : etat === "encours" ? "bg-[#EEEDFE] text-[#3C3489] border-[#AFA9EC] font-bold" : "text-slate-400 border-slate-200"}`}>{etat === "fait" ? "✓ " : ""}{l}</span></React.Fragment>; })}</div>}
+      const cur = arr.findIndex((x) => x[0] === run.phase); let etat = i < cur ? "fait" : i === cur ? "encours" : "attente";
+      if (run.ses && !run.ses.mmte && ["cvq", "registres", "mmte"].includes(k) && etat !== "attente") etat = "saute";
+      return <React.Fragment key={k}>{i > 0 && <span className="text-slate-300">›</span>}<span className={`px-2 py-0.5 rounded-md border ${etat === "fait" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : etat === "saute" ? "bg-rose-50 text-rose-700 border-rose-200 line-through" : etat === "encours" ? "bg-[#EEEDFE] text-[#3C3489] border-[#AFA9EC] font-bold" : "text-slate-400 border-slate-200"}`} title={etat === "saute" ? "Sauté : MMTE n'est pas accessible" : ""}>{etat === "fait" ? "✓ " : etat === "saute" ? "✗ " : ""}{l}</span></React.Fragment>; })}</div>}
+    {run.ses && (!run.ses.mmte || !run.ses.guce) && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" data-testid="sync-acces">
+      {!run.ses.mmte && <div><b>MMTE non lu</b> : {run.ses.mmteMsg || "inaccessible"} — la synchronisation continue avec le GUCE seulement (fiches GUCE). Vérifiez la connexion à MMTE (VPN, identifiant et mot de passe dans « Réglages »), puis relancez.</div>}
+      {!run.ses.guce && <div><b>GUCE non lu</b> : {run.ses.guceMsg || "inaccessible"}.</div>}
+    </div>}
     <div className="text-xs text-slate-500">Vous pouvez quitter cette page ou fermer l'outil : la synchronisation continue dans l'extension (Chrome doit rester ouvert, le PC allumé). Un message Windows s'affiche à la fin ou à l'arrêt.</div>
     {run.phase && run.phase !== "lecture" && <div className="text-xs text-slate-500">Les fiches et la copie avancent après le CVQ, les registres et le tableau de bord MMTE.</div>}
     <div className="grid md:grid-cols-2 gap-3">
