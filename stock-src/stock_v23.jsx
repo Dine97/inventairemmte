@@ -166,3 +166,23 @@ function StkFrise({ d, onPdf }) {
       </div>; })}
   </div>;
 }
+
+// 6.41 : historique GUCE complet, comme dans le GUCE (sous la frise)
+function StkGuceHist({ d }) {
+  const gu = d.fiche && d.fiche.guce, ch = d.vehicle && d.vehicle.chassis;
+  const rows = ((gu && gu.unites) || []).flatMap((u) => (u.historique || []).map((h) => ({ ...h,
+    reference: h.reference || (u.unite || {})["Référence Marchandise"] || (u.liste || {})["Référence unité de manutention"] || ch,
+    type_um: h.type_um || (u.unite || {})["Type Unité de Manutention"] || (u.liste || {})["Type Unité de Manutention"] || "" })));
+  if (!rows.length) return null;
+  const cols = [{ h: "Référence Marchandise", k: "reference", w: 22 }, { h: "Type Unité de Manutention", k: "type_um", w: 14 }, { h: "Opération", k: "operation", w: 26 }, { h: "Type", k: "type", w: 22 }, { h: "Date", k: "date", w: 12 }, { h: "Heure", k: "heure", w: 8 }];
+  const exp = (k) => { const n = `Historique_GUCE_${ch}`, meta = [`Édité le ${stkFmt(stkToday())}${gu.lu_at || d.fiche.guce_at ? " · lu dans le GUCE le " + stkFmtTs(d.fiche.guce_at || gu.lu_at) : ""}`]; if (k === "x") stkExportXlsx(n, n.replace(/_/g, " "), meta, cols, rows); else stkPrintPdf(n.replace(/_/g, " "), meta, cols, rows); };
+  return <div className="rounded-2xl border border-slate-200 bg-white p-4" data-testid="guce-hist">
+    <div className="flex flex-wrap items-center gap-2 mb-2"><div className="font-bold text-[#0B1F38] flex-1">Historique GUCE <span className="text-xs font-normal text-slate-500">({rows.length} opération{rows.length > 1 ? "s" : ""})</span></div><StkExportBar onXlsx={() => exp("x")} onPdf={() => exp("p")} /></div>
+    <div className="overflow-x-auto"><table className="w-full text-[12.5px]">
+      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200">{cols.map((c) => <th key={c.h} className="py-1.5 pr-3 whitespace-nowrap">{c.h}</th>)}</tr></thead>
+      <tbody>{rows.map((h, i) => <tr key={i} className="border-t border-slate-100">
+        <td className="py-1.5 pr-3 font-plex-mono break-all">{h.reference}</td><td className="pr-3">{h.type_um || "—"}</td><td className="pr-3">{h.operation}</td><td className="pr-3 font-semibold">{h.type}</td><td className="pr-3 whitespace-nowrap">{h.date}</td><td className="whitespace-nowrap">{h.heure}</td>
+      </tr>)}</tbody>
+    </table></div>
+  </div>;
+}
