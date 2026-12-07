@@ -119,7 +119,9 @@ function stkFriseEvents(d, C) {
   }
   // même date et même heure : le GUCE avant MMTE (MMTE reprend ses informations du GUCE), puis le parc, puis la situation
   const rang = { guce: 0, mmte: 1, ptu: 2, parc: 2, sortie: 2, sejour: 3, depot: 4, fin: 5 };
-  ev.sort((a, b) => a.date.localeCompare(b.date) || (a.heure || "99:99").localeCompare(b.heure || "99:99") || rang[a.src] - rang[b.src]);
+  // 6.44.4 : même date et même heure → le vu à quai (CVQ) passe avant le déchargement, puis GUCE avant MMTE
+  const vaqAvant = (e) => (/vu\s*[àa]\s*quai/i.test(e.titre || "") ? 0 : /d[ée]charg/i.test(e.titre || "") ? 1 : 0.5);
+  ev.sort((a, b) => a.date.localeCompare(b.date) || (a.heure || "99:99").localeCompare(b.heure || "99:99") || vaqAvant(a) - vaqAvant(b) || rang[a.src] - rang[b.src]);
   return ev;
 }
 
