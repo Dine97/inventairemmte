@@ -453,7 +453,7 @@ function StkPfDetail({ r, openVehicle, onRetry, run, ext, inFiche }) {
       <Box title="GUCE" tid="bcr-d-guce" badge={<StkPfBadge r={g} />}>
         {g.message && <div className="text-xs text-rose-700">{g.message}</div>}
         {g.etat === "trouve" && gVis.map((u, j) => <div key={j} className={`space-y-2 ${j ? "pt-2 border-t border-dashed border-[#CBD8E8] opacity-90" : ""}`}>
-          {gUs.length > 1 && <div className="text-xs font-extrabold text-slate-500">{j === 0 ? "Ligne la plus récente" : "Ligne plus ancienne"}</div>}
+          {gUs.length > 1 && <div className="text-xs font-extrabold text-slate-500">{j === 0 ? "Enregistrement le plus récent" : "Enregistrement antérieur"}</div>}
           <KV o={{ ...(u.liste || {}), ...Object.fromEntries(Object.entries(u.entete || {}).filter(([k]) => ["ETA", "ETD", "Sens", "Référence Voyage Transporteur"].includes(k))), ...Object.fromEntries(Object.entries(u.unite || {}).filter(([k]) => /Poids/.test(k))) }} />
           {u.message && <div className="text-xs text-rose-700">{u.message}</div>}
           <div className="text-xs font-extrabold uppercase text-slate-500 pt-1">Historique</div>
@@ -461,7 +461,7 @@ function StkPfDetail({ r, openVehicle, onRetry, run, ext, inFiche }) {
             <tbody>{(u.historique || []).map((h, i) => <tr key={i} className="border-t border-[#E1EAF4]"><td className="pr-2 font-plex-mono break-all">{h.reference || (u.unite || {})["Référence Marchandise"] || (u.liste || {})["Référence unité de manutention"] || r.chassis}</td><td className="pr-2">{h.type_um || (u.unite || {})["Type Unité de Manutention"] || (u.liste || {})["Type Unité de Manutention"] || "—"}</td><td className="pr-2">{h.operation}</td><td className="pr-2 font-semibold">{h.type}</td><td className="pr-2 whitespace-nowrap">{h.date}</td><td>{h.heure}</td></tr>)}</tbody></table></div>
           {u.lien && <a className="text-xs underline text-[#1B4F8C] font-bold" href={u.lien} target="_blank" rel="noopener">Ouvrir la fiche dans le GUCE</a>}
         </div>)}
-        {g.etat === "trouve" && gUs.length > 1 && <button type="button" className="text-xs font-bold text-[#1B4F8C] underline" onClick={() => setAutresGuce(!autresGuce)} data-testid="guce-autres">{autresGuce ? "Masquer les lignes plus anciennes" : `Voir l'autre ligne GUCE (${gUs.length - 1})`}</button>}
+        {g.etat === "trouve" && gUs.length > 1 && <button type="button" className="text-xs font-bold text-[#1B4F8C] underline" onClick={() => setAutresGuce(!autresGuce)} data-testid="guce-autres">{autresGuce ? "Masquer l'enregistrement antérieur" : `+ enregistrement GUCE antérieur (${gUs.length - 1})`}</button>}
         {g.plus > 0 && <div className="text-xs text-slate-500">{g.plus} autre(s) unité(s) non détaillée(s).</div>}
       </Box>
     </div>

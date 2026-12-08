@@ -132,8 +132,8 @@ function StkListLookup() {
     { h: "Dernière sortie", x: (r) => (r.sortie ? `${stkFmt(r.sortie.date)} — ${r.sortie.parc}` : "") }, { h: "Déclaration", x: (r) => (r.sortie && r.sortie.justif_numero) || "" },
     { h: "Suggestion", x: (r) => r.suggestion || "" },
     { h: "MMTE", x: (r) => { const x = stkLlMmte(fx(r).mmte); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 },
-    { h: "GUCE (ligne la plus récente)", x: (r) => { const x = stkLlGuce(fx(r).guce); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 },
-    { h: "GUCE (autres lignes)", x: (r) => stkGuceUnites(fx(r).guce).slice(1).map((u, j) => { const y = stkLlGuce(fx(r).guce, j + 1); return [y.t, y.sub].filter(Boolean).join(" · "); }).join(" | "), w: 30 }
+    { h: "GUCE (enregistrement le plus récent)", x: (r) => { const x = stkLlGuce(fx(r).guce); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 },
+    { h: "GUCE (enregistrement antérieur)", x: (r) => stkGuceUnites(fx(r).guce).slice(1).map((u, j) => { const y = stkLlGuce(fx(r).guce, j + 1); return [y.t, y.sub].filter(Boolean).join(" · "); }).join(" | "), w: 30 }
   ], shown);
   return <>
     <StkPageHead title="Recherche par liste" sub="Collez une liste de châssis (par exemple une demande de la Douane) : l'outil donne pour chacun le parc, la situation, la date de dépôt et la dernière sortie. Les numéros incomplets (6 derniers caractères) sont acceptés." />
@@ -184,8 +184,8 @@ function StkListLookup() {
             <td className="px-2 py-2 whitespace-nowrap">{stkFmt(r.sit.depot)}</td>
             {[stkLlMmte(fx(r).mmte), stkLlGuce(fx(r).guce)].map((x, i) => <td key={i} className="px-2 py-2 text-xs"><span className={x.lu ? "font-semibold text-[#0B1F38]" : "text-slate-400"}>{x.t}</span>{x.sub && <span className="block text-slate-500">{x.sub}</span>}
               {i === 1 && x.autres > 0 && <>
-                {gOuv[cle(r)] && stkGuceUnites(fx(r).guce).slice(1).map((u, j) => { const y = stkLlGuce(fx(r).guce, j + 1); return <span key={j} className="block mt-1 pt-1 border-t border-dashed border-slate-200 text-slate-500"><span className="text-[10.5px] uppercase tracking-wide">ligne plus ancienne</span><span className="block text-slate-600 font-semibold">{y.t}</span>{y.sub}</span>; })}
-                <button type="button" className="block mt-0.5 text-[11px] font-bold text-[#1B4F8C] underline" onClick={() => setGOuv((o) => ({ ...o, [cle(r)]: !o[cle(r)] }))}>{gOuv[cle(r)] ? "Masquer" : `+ autre ligne GUCE (${x.autres})`}</button>
+                {gOuv[cle(r)] && stkGuceUnites(fx(r).guce).slice(1).map((u, j) => { const y = stkLlGuce(fx(r).guce, j + 1); return <span key={j} className="block mt-1 pt-1 border-t border-dashed border-slate-200 text-slate-500"><span className="text-[10.5px] uppercase tracking-wide">enregistrement antérieur</span><span className="block text-slate-600 font-semibold">{y.t}</span>{y.sub}</span>; })}
+                <button type="button" className="block mt-0.5 text-[11px] font-bold text-[#1B4F8C] underline" onClick={() => setGOuv((o) => ({ ...o, [cle(r)]: !o[cle(r)] }))}>{gOuv[cle(r)] ? "Masquer" : `+ enregistrement GUCE antérieur (${x.autres})`}</button>
               </>}</td>)}
             <td className="px-2 py-2 text-xs">{r.sortie ? <>{stkFmt(r.sortie.date)} — {r.sortie.parc}{r.sortie.justif_numero ? <span className="block text-slate-500">Décl. {r.sortie.justif_numero}</span> : null}</> : "—"}</td>
           </tr>)}</tbody>
