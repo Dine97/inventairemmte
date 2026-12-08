@@ -3,7 +3,7 @@
 // Les informations MMTE sont gardées à côté (data.mmte, avec la date de lecture) ; un champ que le parc n'avait pas donné
 // est complété avec la valeur MMTE et marqué « MMTE » (data.mmte_signe). Rien n'est changé dans le stock ni dans MMTE.
 const stkMmteGuceNavire = (g) => {
-  const u = g && g.etat === "trouve" && (g.unites || [])[0];
+  const u = g && g.etat === "trouve" && stkGuceUnites(g)[0];
   if (!u) return "";
   const all = { ...(u.liste || {}), ...(u.entete || {}), ...(u.unite || {}) };
   const k = Object.keys(all).find((x) => /navire|moyen de transport|vessel|nom du mo/i.test(x));
@@ -24,7 +24,7 @@ function stkMmteVals(m, g) {
     date_arrivee: stkFrDate(L["DATE D'ENREGISTREMENT"]), depot: stkFrDate(L["DATE DÉPÔT"] || I["DÉPÔT"]),
     vehicule: mm, annee: I["ANNEE"] || "", poids: I["POIDS"] || "", besc: L["BESC"] || I["BESC"] || "", cvq: L["CVQ"] || "",
     reception: recM ? `${recM[2].trim()}, constat du ${stkFmt(stkFrDate(recM[1]))}` : "", reception_parc: recM ? recM[2].trim() : "",
-    statut: last ? last.etape : "", guce: g && g.etat === "trouve" ? ((g.unites || [])[0] || {}).liste || {} : null,
+    statut: last ? last.etape : "", guce: g && g.etat === "trouve" ? (stkGuceUnites(g)[0] || {}).liste || {} : null,
   };
 }
 const stkSame = (a, b) => stkNorm(a || "") === stkNorm(b || "");
@@ -123,7 +123,7 @@ function StkMmteCompare({ v, parcName, auto, onSaved }) {
       <div className="font-bold text-[#0B1F38]">Historique MMTE</div>
       {!hist ? <div className="text-sm text-slate-500">{busy ? "Lecture…" : "Lisez la fiche dans MMTE pour voir l'historique."}</div> :
         <ol className="space-y-1.5 border-l-2 border-[#C9C3F0] pl-3">{hist.map((h, i) => <li key={i} className={h.existe ? "" : "opacity-50"}><div className="text-[11px] font-extrabold uppercase text-[#3C3489]">{h.etape}</div>{(h.details || []).map((t, j) => <div key={j} className="text-[12.5px] text-[#0B1F38]">{t}</div>)}</li>)}</ol>}
-      {g && g.etat === "trouve" && (g.unites || []).slice(0, 1).map((u, j) => <div key={j} className="pt-2 border-t border-dashed border-[#E1EAF4]">
+      {g && g.etat === "trouve" && stkGuceUnites(g).slice(0, 1).map((u, j) => <div key={j} className="pt-2 border-t border-dashed border-[#E1EAF4]">
         <div className="font-bold text-[#0B1F38]">GUCE</div>
         <div className="text-[12.5px]">{Object.entries(u.liste || {}).filter(([k, x]) => x && /Statut|Date|Voyage|Moyen|Manutention/i.test(k)).map(([k, x]) => <div key={k}><span className="text-slate-500">{k} : </span><b>{x}</b></div>)}</div>
         {u.lien && <a className="text-xs underline text-[#1B4F8C] font-bold" href={u.lien} target="_blank" rel="noopener">Ouvrir dans le GUCE</a>}

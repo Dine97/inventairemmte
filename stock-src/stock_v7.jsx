@@ -27,8 +27,9 @@ function stkLlGuce(st) {
   if (st.etat === "non_trouve") return { t: "Inconnu du GUCE", sub: "", lu: true };
   if (st.etat !== "trouve") return { t: st.etat === "erreur" ? "Lecture impossible" : "pas encore lu", sub: st.message || "", lu: false };
   const k = (h) => { const m = String(h.date || "").match(/(\d{2})\/(\d{2})\/(\d{4})/); return (m ? m[3] + m[2] + m[1] : "") + String(h.heure || ""); };
-  const all = (st.unites || []).flatMap((u) => u.historique || []).sort((a, b) => k(a).localeCompare(k(b)));
-  const last = all[all.length - 1], u0 = (st.unites || [])[0] || {};
+  const u0 = stkGuceUnites(st)[0] || {};
+  const all = (u0.historique || []).slice().sort((a, b) => k(a).localeCompare(k(b)));
+  const last = all[all.length - 1];
   return { t: last ? last.type || last.operation : (u0.liste && u0.liste.Statut) || "Trouvé", sub: last ? `${last.date || ""} ${last.heure || ""}`.trim() : "", lu: true };
 }
 const stkLlVieux = (st) => !st || st.copie || ["demande", "file", "erreur"].includes(st.etat) || !st.lu_at || Date.now() - Date.parse(st.lu_at) > STK_PF_FRAIS;

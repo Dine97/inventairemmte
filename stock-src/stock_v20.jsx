@@ -74,7 +74,7 @@ function StkChassisLive({ chassis, row }) {
   const H = (m && m.historique) || [];
   const cp = st.res && st.res.copie;
   const last = [...H].reverse().find((h) => h.existe);
-  const u = g && g.etat === "trouve" ? (g.unites || [])[0] || {} : null;
+  const u = g && g.etat === "trouve" ? stkGuceUnites(g)[0] || {} : null;
   const gl = u ? { ...(u.liste || {}) } : {};
   const kv = (k, v) => v ? <div key={k} className="flex justify-between gap-3 py-1 border-b border-dashed border-slate-100 text-[13px]"><span className="text-slate-500">{k}</span><b className="text-right text-[#0B1F38]">{v}</b></div> : null;
   const box = (title, when, body, tone) => <div className="rounded-2xl border border-[#E1EAF4] bg-white p-3"><div className={`text-[12px] font-extrabold uppercase tracking-wider ${tone || "text-[#3C3489]"}`}>{title}{when ? <span className="ml-1 normal-case tracking-normal font-semibold text-slate-500">· lu le {when}</span> : null}</div>{body}</div>;

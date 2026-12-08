@@ -49,7 +49,7 @@ function stkMmteLast(m) {
 }
 function stkGuceLast(g) {
   if (!g || g.etat !== "trouve") return "";
-  const u = (g.unites || [])[0] || {};
+  const u = stkGuceUnites(g)[0] || {};
   const l = u.liste || {};
   return [l["Statut"], l["Date"], l["Manutentionnaire"]].filter(Boolean).join(" · ") + ((g.unites || []).length > 1 ? ` (+${g.unites.length - 1} autre(s))` : "");
 }
@@ -110,6 +110,13 @@ async function stkPfRun() {
 // 6.38 : les fiches déjà lues (synchronisation, autres postes, copie de MMTE) s'affichent tout de suite, sur tous les appareils ;
 // avec l'extension, une fiche de plus de 12 h est relue en direct ; sans extension, un châssis jamais lu est demandé et affiché dès qu'il l'est.
 const STK_PF_FRAIS = 12 * 3600e3;
+// 6.46 : plusieurs lignes GUCE pour un châssis → la plus récente d'abord (dernier mouvement), les autres en option
+function stkGuceCle(u) {
+  const k = (d, h) => { const m = String(d || "").match(/(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}:\d{2}))?/); return m ? m[3] + m[2] + m[1] + (h || m[4] || "") : ""; };
+  const hs = ((u && u.historique) || []).map((h) => k(h.date, h.heure));
+  return hs.concat([k((u && u.liste || {}).Date)]).sort().pop() || "";
+}
+function stkGuceUnites(g) { return ((g && g.unites) || []).slice().sort((a, b) => stkGuceCle(b).localeCompare(stkGuceCle(a))); }
 function stkPfStocke(f, cp, k) {
   const x = f && f[k], at = f && f[k + "_at"];
   if (x && ["trouve", "non_trouve"].includes(x.etat)) return { ...x, lu_at: at };
@@ -367,7 +374,7 @@ function StkPlatformSearch() {
   const exportX = () => {
     const kv = (o) => Object.entries(o || {}).filter(([, v]) => v).map(([k, v]) => `${k} : ${v}`).join(" | ");
     const syn = rows.map((r) => {
-      const s = r.stock || {}, m = r.mmte || {}, g = r.guce || {}, u = ((g.unites || [])[0]) || {}, gl = u.liste || {}, ml = m.liste || {}, mi = m.info || {};
+      const s = r.stock || {}, m = r.mmte || {}, g = r.guce || {}, u = stkGuceUnites(g)[0] || {}, gl = u.liste || {}, ml = m.liste || {}, mi = m.info || {};
       return { chassis: r.chassis, st_etat: !r.stock ? "" : s.trouve ? (s.parc ? "Présent" : "Sorti") : "Inconnu", st_parc: s.parc || (s.sortie && s.sortie.parc) || "", st_veh: [s.marque, s.modele, s.annee].filter(Boolean).join(" "),
         m_etat: (STK_PF_ETAT[m.etat] || [""])[0], m_man: ml["MANIFESTE"] || "", m_bl: ml["N° NUMÉRO BL"] || "", m_enr: ml["DATE D'ENREGISTREMENT"] || "", m_dep: ml["DATE DÉPÔT"] || mi["DÉPÔT"] || "", m_cvq: ml["CVQ"] || "", m_besc: ml["BESC"] || mi["BESC"] || "", m_veh: mi["MODELE/MARQUE"] || "", m_poids: mi["POIDS"] || "", m_last: stkMmteLast(m) || m.message || "",
         g_etat: (STK_PF_ETAT[g.etat] || [""])[0], g_statut: gl["Statut"] || "", g_date: gl["Date"] || "", g_voy: gl["ID Voyage"] || "", g_nav: gl["Nom du Moyen de Transport"] || "", g_doc: gl["Référence du document"] || "", g_man: gl["Manutentionnaire"] || "", g_flux: gl["Flux"] || "", g_rel: gl["Type de relâche"] || "", g_eta: (u.entete || {})["ETA"] || "", g_plus: kv(u.unite) , g_msg: g.message || "" };
@@ -424,6 +431,8 @@ function StkPlatformSearch() {
 
 function StkPfDetail({ r, openVehicle, onRetry, run, ext, inFiche }) {
   const s = r.stock || {}, m = r.mmte || {}, g = r.guce || {};
+  const [autresGuce, setAutresGuce] = useState(false);
+  const gUs = stkGuceUnites(g), gVis = autresGuce ? gUs : gUs.slice(0, 1);
   const KV = ({ o }) => <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-[12.5px]">{Object.entries(o || {}).filter(([, v]) => v !== "" && v != null).map(([k, v]) => <React.Fragment key={k}><dt className="text-slate-500">{k}</dt><dd className="font-semibold text-[#0B1F38] break-words">{v}</dd></React.Fragment>)}</dl>;
   const Box = ({ title, badge, children, tid }) => <div className="rounded-2xl border border-[#E1EAF4] bg-[#F7FAFE] p-3 space-y-2 min-w-0" data-testid={tid}><div className="flex items-center gap-2"><div className="font-extrabold text-[#123A66] text-sm uppercase tracking-wide flex-1">{title}</div>{badge}</div>{children}</div>;
   return <div className="space-y-3 pt-2" data-testid="bcr-detail">
@@ -443,8 +452,8 @@ function StkPfDetail({ r, openVehicle, onRetry, run, ext, inFiche }) {
       </Box>
       <Box title="GUCE" tid="bcr-d-guce" badge={<StkPfBadge r={g} />}>
         {g.message && <div className="text-xs text-rose-700">{g.message}</div>}
-        {g.etat === "trouve" && (g.unites || []).map((u, j) => <div key={j} className="space-y-2">
-          {(g.unites || []).length > 1 && <div className="text-xs font-extrabold text-slate-500">Unité {j + 1}</div>}
+        {g.etat === "trouve" && gVis.map((u, j) => <div key={j} className={`space-y-2 ${j ? "pt-2 border-t border-dashed border-[#CBD8E8] opacity-90" : ""}`}>
+          {gUs.length > 1 && <div className="text-xs font-extrabold text-slate-500">{j === 0 ? "Ligne la plus récente" : "Ligne plus ancienne"}</div>}
           <KV o={{ ...(u.liste || {}), ...Object.fromEntries(Object.entries(u.entete || {}).filter(([k]) => ["ETA", "ETD", "Sens", "Référence Voyage Transporteur"].includes(k))), ...Object.fromEntries(Object.entries(u.unite || {}).filter(([k]) => /Poids/.test(k))) }} />
           {u.message && <div className="text-xs text-rose-700">{u.message}</div>}
           <div className="text-xs font-extrabold uppercase text-slate-500 pt-1">Historique</div>
@@ -452,6 +461,7 @@ function StkPfDetail({ r, openVehicle, onRetry, run, ext, inFiche }) {
             <tbody>{(u.historique || []).map((h, i) => <tr key={i} className="border-t border-[#E1EAF4]"><td className="pr-2 font-plex-mono break-all">{h.reference || (u.unite || {})["Référence Marchandise"] || (u.liste || {})["Référence unité de manutention"] || r.chassis}</td><td className="pr-2">{h.type_um || (u.unite || {})["Type Unité de Manutention"] || (u.liste || {})["Type Unité de Manutention"] || "—"}</td><td className="pr-2">{h.operation}</td><td className="pr-2 font-semibold">{h.type}</td><td className="pr-2 whitespace-nowrap">{h.date}</td><td>{h.heure}</td></tr>)}</tbody></table></div>
           {u.lien && <a className="text-xs underline text-[#1B4F8C] font-bold" href={u.lien} target="_blank" rel="noopener">Ouvrir la fiche dans le GUCE</a>}
         </div>)}
+        {g.etat === "trouve" && gUs.length > 1 && <button type="button" className="text-xs font-bold text-[#1B4F8C] underline" onClick={() => setAutresGuce(!autresGuce)} data-testid="guce-autres">{autresGuce ? "Masquer les lignes plus anciennes" : `Voir l'autre ligne GUCE (${gUs.length - 1})`}</button>}
         {g.plus > 0 && <div className="text-xs text-slate-500">{g.plus} autre(s) unité(s) non détaillée(s).</div>}
       </Box>
     </div>
