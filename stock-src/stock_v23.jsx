@@ -53,7 +53,7 @@ function stkFriseEvents(d, C) {
     (u.historique || []).forEach((h) => {
       const date = stkFrDmy(h.date); const k = `${date}|${String(h.type || "").slice(0, 6)}`;
       if (!date || seen.has(k)) return; seen.add(k);
-      add({ date, heure: h.heure || "", titre: h.type || h.operation, src: "guce", ancienGuce: iu > 0, details: [h.operation, u.liste && u.liste.Manutentionnaire, iu > 0 && "enregistrement GUCE antérieur"].filter(Boolean).join(" · ") });
+      add({ date, heure: h.heure || "", titre: h.type || h.operation, src: "guce", ancienGuce: iu > 0, details: [h.operation, u.liste && u.liste.Manutentionnaire, iu > 0 && ["enregistrement GUCE antérieur", stkGuceRes(u)].filter(Boolean).join(" · ")].filter(Boolean).join(" · ") });
     });
   });
   // Parcs : entrées, sorties, transferts — contrôlés avec la copie des registres MMTE
@@ -147,7 +147,7 @@ function StkFrise({ d, onPdf }) {
     <div className="flex flex-wrap items-center gap-1.5 mb-4 text-xs">
       <span className="text-[11px] px-2.5 py-0.5 rounded-full border border-[#B4B2A9] bg-[#F1EFE8] text-[#444441]">MMTE et GUCE</span>
       {nParc > 0 && <button type="button" onClick={() => setParcOn(!parcOn)} data-testid="frise-parc" className={`text-[11px] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 ${parcOn ? "bg-[#FAEEDA] text-[#633806] border border-[#EF9F27] font-bold" : "border border-dashed border-[#EF9F27] text-[#854F0B] hover:bg-[#FFF8EE]"}`}>{parcOn ? "✓" : "+"} historique du parc ({nParc})</button>}
-      {nGuce > 0 && <button type="button" onClick={() => setGuceOn(!guceOn)} data-testid="frise-guce-autres" className={`text-[11px] px-2.5 py-0.5 rounded-full ${guceOn ? "bg-[#E1F5EE] text-[#085041] border border-[#1D9E75] font-bold" : "border border-dashed border-[#1D9E75] text-[#0F6E56]"}`}>{guceOn ? "− enregistrement GUCE antérieur" : "+ enregistrement GUCE antérieur"} ({nGuce})</button>}
+      {nGuce > 0 && <button type="button" onClick={() => setGuceOn(!guceOn)} data-testid="frise-guce-autres" className={`text-[11px] px-2.5 py-0.5 rounded-full ${guceOn ? "bg-[#E1F5EE] text-[#085041] border border-[#1D9E75] font-bold" : "border border-dashed border-[#1D9E75] text-[#0F6E56]"}`}>{guceOn ? "− " : "+ "}enregistrement GUCE antérieur : {stkGuceUnites(d.fiche && d.fiche.guce).slice(1).map(stkGuceRes).filter(Boolean).join(" ; ") || nGuce + " mouvement(s)"}</button>}
       <span className="flex-1" />
       <button type="button" className="text-xs font-bold text-[#1B4F8C] inline-flex items-center gap-1" onClick={pdf}><Printer size={13} /> PDF</button>
     </div>
@@ -180,19 +180,19 @@ function StkGuceHist({ d }) {
   const gu = d.fiche && d.fiche.guce, ch = d.vehicle && d.vehicle.chassis;
   const [autres, setAutres] = useState(false);
   const us = stkGuceUnites(gu);
-  const rows = (autres ? us : us.slice(0, 1)).flatMap((u, iu) => (u.historique || []).map((h) => ({ ...h, ligne: iu === 0 ? "enregistrement le plus récent" : "enregistrement antérieur",
+  const rows = (autres ? us : us.slice(0, 1)).flatMap((u, iu) => (u.historique || []).map((h) => ({ ...h, ligne: iu === 0 ? "enregistrement le plus récent" : "enregistrement antérieur", manifeste: (u.liste || {})["ID Voyage"] || "", statut: (u.liste || {}).Statut || "",
     reference: h.reference || (u.unite || {})["Référence Marchandise"] || (u.liste || {})["Référence unité de manutention"] || ch,
     type_um: h.type_um || (u.unite || {})["Type Unité de Manutention"] || (u.liste || {})["Type Unité de Manutention"] || "" })));
   if (!rows.length) return null;
-  const cols = [{ h: "Référence Marchandise", k: "reference", w: 22 }, { h: "Type Unité de Manutention", k: "type_um", w: 14 }, { h: "Opération", k: "operation", w: 26 }, { h: "Type", k: "type", w: 22 }, { h: "Date", k: "date", w: 12 }, { h: "Heure", k: "heure", w: 8 }];
+  const cols = [{ h: "Référence Marchandise", k: "reference", w: 22 }, { h: "Type Unité de Manutention", k: "type_um", w: 14 }, { h: "Opération", k: "operation", w: 26 }, { h: "Type", k: "type", w: 22 }, { h: "Date", k: "date", w: 12 }, { h: "Heure", k: "heure", w: 8 }].concat(us.length > 1 ? [{ h: "Enregistrement", k: "ligne", w: 24 }, { h: "Manifeste", k: "manifeste", w: 14 }, { h: "Statut", k: "statut", w: 14 }] : []);
   const exp = (k) => { const n = `Historique_GUCE_${ch}`, meta = [`Édité le ${stkFmt(stkToday())}${gu.lu_at || d.fiche.guce_at ? " · lu dans le GUCE le " + stkFmtTs(d.fiche.guce_at || gu.lu_at) : ""}`]; if (k === "x") stkExportXlsx(n, n.replace(/_/g, " "), meta, cols, rows); else stkPrintPdf(n.replace(/_/g, " "), meta, cols, rows); };
   return <div className="rounded-2xl border border-slate-200 bg-white p-4" data-testid="guce-hist">
-    <div className="flex flex-wrap items-center gap-2 mb-2"><div className="font-bold text-[#0B1F38] flex-1">Historique GUCE <span className="text-xs font-normal text-slate-500">({rows.length} opération{rows.length > 1 ? "s" : ""})</span></div>{us.length > 1 && <button type="button" className="text-xs font-bold text-[#1B4F8C] underline" onClick={() => setAutres(!autres)} data-testid="guce-hist-autres">{autres ? "Masquer l'enregistrement antérieur" : `+ enregistrement GUCE antérieur (${us.length - 1})`}</button>}<StkExportBar onXlsx={() => exp("x")} onPdf={() => exp("p")} /></div>
+    <div className="flex flex-wrap items-center gap-2 mb-2"><div className="font-bold text-[#0B1F38] flex-1">Historique GUCE <span className="text-xs font-normal text-slate-500">({rows.length} opération{rows.length > 1 ? "s" : ""})</span></div>{us.length > 1 && <button type="button" className="text-xs font-bold text-[#1B4F8C] underline" onClick={() => setAutres(!autres)} data-testid="guce-hist-autres">{autres ? "Masquer l'enregistrement antérieur" : `+ enregistrement GUCE antérieur : ${us.slice(1).map(stkGuceRes).filter(Boolean).join(" ; ")}`}</button>}<StkExportBar onXlsx={() => exp("x")} onPdf={() => exp("p")} /></div>
     <div className="overflow-x-auto"><table className="w-full text-[12.5px]">
-      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200">{cols.map((c) => <th key={c.h} className="py-1.5 pr-3 whitespace-nowrap">{c.h}</th>)}</tr></thead>
-      <tbody>{rows.map((h, i) => <tr key={i} className="border-t border-slate-100">
+      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200">{cols.slice(0, 6).map((c) => <th key={c.h} className="py-1.5 pr-3 whitespace-nowrap">{c.h}</th>)}</tr></thead>
+      <tbody>{rows.map((h, i) => <React.Fragment key={i}>{us.length > 1 && (i === 0 || rows[i - 1].ligne !== h.ligne) && <tr className="bg-[#E1F5EE]/60"><td colSpan={6} className="py-1 px-2 text-[11.5px] font-bold text-[#085041]">{h.ligne.charAt(0).toUpperCase() + h.ligne.slice(1)}{h.manifeste ? ` · Manifeste ${h.manifeste}` : ""}{h.statut ? ` · statut ${h.statut}` : ""}</td></tr>}<tr className="border-t border-slate-100">
         <td className="py-1.5 pr-3 font-plex-mono break-all">{h.reference}</td><td className="pr-3">{h.type_um || "—"}</td><td className="pr-3">{h.operation}</td><td className="pr-3 font-semibold">{h.type}</td><td className="pr-3 whitespace-nowrap">{h.date}</td><td className="whitespace-nowrap">{h.heure}</td>
-      </tr>)}</tbody>
+      </tr></React.Fragment>)}</tbody>
     </table></div>
   </div>;
 }

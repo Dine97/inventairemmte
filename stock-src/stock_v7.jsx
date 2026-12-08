@@ -30,7 +30,8 @@ function stkLlGuce(st, iu = 0) {
   const us = stkGuceUnites(st), u0 = us[iu] || {};
   const all = (u0.historique || []).slice().sort((a, b) => k(a).localeCompare(k(b)));
   const last = all[all.length - 1];
-  return { t: last ? last.type || last.operation : (u0.liste && u0.liste.Statut) || "Trouvé", sub: last ? `${last.date || ""} ${last.heure || ""}`.trim() : (u0.liste && u0.liste.Date) || "", lu: true, autres: Math.max(0, us.length - 1 - iu) };
+  const man = (u0.liste || {})["ID Voyage"];
+  return { t: last ? last.type || last.operation : (u0.liste && u0.liste.Statut) || "Trouvé", sub: [last ? `${last.date || ""} ${last.heure || ""}`.trim() : (u0.liste && u0.liste.Date) || "", man && `manifeste ${man}`].filter(Boolean).join(" · "), lu: true, autres: Math.max(0, us.length - 1 - iu) };
 }
 const stkLlVieux = (st) => !st || st.copie || ["demande", "file", "erreur"].includes(st.etat) || !st.lu_at || Date.now() - Date.parse(st.lu_at) > STK_PF_FRAIS;
 function StkListLookup() {
@@ -185,7 +186,7 @@ function StkListLookup() {
             {[stkLlMmte(fx(r).mmte), stkLlGuce(fx(r).guce)].map((x, i) => <td key={i} className="px-2 py-2 text-xs"><span className={x.lu ? "font-semibold text-[#0B1F38]" : "text-slate-400"}>{x.t}</span>{x.sub && <span className="block text-slate-500">{x.sub}</span>}
               {i === 1 && x.autres > 0 && <>
                 {gOuv[cle(r)] && stkGuceUnites(fx(r).guce).slice(1).map((u, j) => { const y = stkLlGuce(fx(r).guce, j + 1); return <span key={j} className="block mt-1 pt-1 border-t border-dashed border-slate-200 text-slate-500"><span className="text-[10.5px] uppercase tracking-wide">enregistrement antérieur</span><span className="block text-slate-600 font-semibold">{y.t}</span>{y.sub}</span>; })}
-                <button type="button" className="block mt-0.5 text-[11px] font-bold text-[#1B4F8C] underline" onClick={() => setGOuv((o) => ({ ...o, [cle(r)]: !o[cle(r)] }))}>{gOuv[cle(r)] ? "Masquer" : `+ enregistrement GUCE antérieur (${x.autres})`}</button>
+                <button type="button" className="block mt-0.5 text-[11px] font-bold text-[#1B4F8C] underline" onClick={() => setGOuv((o) => ({ ...o, [cle(r)]: !o[cle(r)] }))}>{gOuv[cle(r)] ? "Masquer" : `+ enregistrement GUCE antérieur : ${stkGuceUnites(fx(r).guce).slice(1).map(stkGuceRes).filter(Boolean).join(" ; ")}`}</button>
               </>}</td>)}
             <td className="px-2 py-2 text-xs">{r.sortie ? <>{stkFmt(r.sortie.date)} — {r.sortie.parc}{r.sortie.justif_numero ? <span className="block text-slate-500">Décl. {r.sortie.justif_numero}</span> : null}</> : "—"}</td>
           </tr>)}</tbody>
