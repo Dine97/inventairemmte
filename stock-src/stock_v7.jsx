@@ -21,16 +21,16 @@ function stkLlMmte(st) {
   const l = st.liste || {}, h = (st.historique || []).filter((x) => x.existe), last = h[h.length - 1];
   return { t: l.MANIFESTE || "Manifeste ?", sub: st.copie ? "copie de la page Châssis" : last ? String(last.etape || "").toLowerCase() : "", lu: !st.copie };
 }
-function stkLlGuce(st) {
+function stkLlGuce(st, iu = 0) {
   if (!st) return { t: "pas encore lu", sub: "", lu: false };
   if (st.etat === "encours") return { t: "Lecture en cours…", sub: "", lu: false };
   if (st.etat === "non_trouve") return { t: "Inconnu du GUCE", sub: "", lu: true };
   if (st.etat !== "trouve") return { t: st.etat === "erreur" ? "Lecture impossible" : "pas encore lu", sub: st.message || "", lu: false };
   const k = (h) => { const m = String(h.date || "").match(/(\d{2})\/(\d{2})\/(\d{4})/); return (m ? m[3] + m[2] + m[1] : "") + String(h.heure || ""); };
-  const u0 = stkGuceUnites(st)[0] || {};
+  const us = stkGuceUnites(st), u0 = us[iu] || {};
   const all = (u0.historique || []).slice().sort((a, b) => k(a).localeCompare(k(b)));
   const last = all[all.length - 1];
-  return { t: last ? last.type || last.operation : (u0.liste && u0.liste.Statut) || "Trouvé", sub: last ? `${last.date || ""} ${last.heure || ""}`.trim() : "", lu: true };
+  return { t: last ? last.type || last.operation : (u0.liste && u0.liste.Statut) || "Trouvé", sub: last ? `${last.date || ""} ${last.heure || ""}`.trim() : (u0.liste && u0.liste.Date) || "", lu: true, autres: Math.max(0, us.length - 1 - iu) };
 }
 const stkLlVieux = (st) => !st || st.copie || ["demande", "file", "erreur"].includes(st.etat) || !st.lu_at || Date.now() - Date.parse(st.lu_at) > STK_PF_FRAIS;
 function StkListLookup() {
@@ -41,6 +41,7 @@ function StkListLookup() {
   const [err, setErr] = useState("");
   const [filter, setFilter] = useState("tous");
   const [pf, setPf] = useState({}); // châssis → { mmte, guce }
+  const [gOuv, setGOuv] = useState({}); // 6.46.1 : châssis dont les autres lignes GUCE sont affichées
   const [lect, setLect] = useState(null); // { total, faits, fini, demande }
   const lectRef = React.useRef(null);
   const ext = !!stkBcrVersion();
@@ -131,7 +132,8 @@ function StkListLookup() {
     { h: "Dernière sortie", x: (r) => (r.sortie ? `${stkFmt(r.sortie.date)} — ${r.sortie.parc}` : "") }, { h: "Déclaration", x: (r) => (r.sortie && r.sortie.justif_numero) || "" },
     { h: "Suggestion", x: (r) => r.suggestion || "" },
     { h: "MMTE", x: (r) => { const x = stkLlMmte(fx(r).mmte); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 },
-    { h: "GUCE", x: (r) => { const x = stkLlGuce(fx(r).guce); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 }
+    { h: "GUCE (ligne la plus récente)", x: (r) => { const x = stkLlGuce(fx(r).guce); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 },
+    { h: "GUCE (autres lignes)", x: (r) => stkGuceUnites(fx(r).guce).slice(1).map((u, j) => { const y = stkLlGuce(fx(r).guce, j + 1); return [y.t, y.sub].filter(Boolean).join(" · "); }).join(" | "), w: 30 }
   ], shown);
   return <>
     <StkPageHead title="Recherche par liste" sub="Collez une liste de châssis (par exemple une demande de la Douane) : l'outil donne pour chacun le parc, la situation, la date de dépôt et la dernière sortie. Les numéros incomplets (6 derniers caractères) sont acceptés." />
@@ -180,7 +182,11 @@ function StkListLookup() {
             <td className="px-2 py-2">{stkVeh(r) || "—"}</td>
             <td className="px-2 py-2">{r.trouve ? <StkBadge tone={r.sit.tone}>{r.sit.label}</StkBadge> : <StkBadge tone="bg-rose-50 text-rose-800 border-rose-200">Pas dans nos stocks</StkBadge>}</td>
             <td className="px-2 py-2 whitespace-nowrap">{stkFmt(r.sit.depot)}</td>
-            {[stkLlMmte(fx(r).mmte), stkLlGuce(fx(r).guce)].map((x, i) => <td key={i} className="px-2 py-2 text-xs"><span className={x.lu ? "font-semibold text-[#0B1F38]" : "text-slate-400"}>{x.t}</span>{x.sub && <span className="block text-slate-500">{x.sub}</span>}</td>)}
+            {[stkLlMmte(fx(r).mmte), stkLlGuce(fx(r).guce)].map((x, i) => <td key={i} className="px-2 py-2 text-xs"><span className={x.lu ? "font-semibold text-[#0B1F38]" : "text-slate-400"}>{x.t}</span>{x.sub && <span className="block text-slate-500">{x.sub}</span>}
+              {i === 1 && x.autres > 0 && <>
+                {gOuv[cle(r)] && stkGuceUnites(fx(r).guce).slice(1).map((u, j) => { const y = stkLlGuce(fx(r).guce, j + 1); return <span key={j} className="block mt-1 pt-1 border-t border-dashed border-slate-200 text-slate-500"><span className="text-[10.5px] uppercase tracking-wide">ligne plus ancienne</span><span className="block text-slate-600 font-semibold">{y.t}</span>{y.sub}</span>; })}
+                <button type="button" className="block mt-0.5 text-[11px] font-bold text-[#1B4F8C] underline" onClick={() => setGOuv((o) => ({ ...o, [cle(r)]: !o[cle(r)] }))}>{gOuv[cle(r)] ? "Masquer" : `+ autre ligne GUCE (${x.autres})`}</button>
+              </>}</td>)}
             <td className="px-2 py-2 text-xs">{r.sortie ? <>{stkFmt(r.sortie.date)} — {r.sortie.parc}{r.sortie.justif_numero ? <span className="block text-slate-500">Décl. {r.sortie.justif_numero}</span> : null}</> : "—"}</td>
           </tr>)}</tbody>
         </table></div>
