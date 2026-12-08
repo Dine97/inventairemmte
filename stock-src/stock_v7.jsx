@@ -12,6 +12,26 @@ function stkLookupSituation(r, cfg) {
   if (r.sortie) return { code: "sorti", label: `Sorti de ${r.sortie.parc} le ${stkFmt(r.sortie.date)}${r.sortie.kind === "transfert" && r.sortie.to_parc ? " (transfert vers " + r.sortie.to_parc + ")" : ""}`, tone: STK_SIT_TONE.sorti };
   return { code: "inconnu", label: "Connu, sans séjour en parc", tone: "bg-slate-100 text-slate-600 border-slate-300" };
 }
+// 6.45 : la Recherche par liste fonctionne comme la recherche du tableau de bord (nos stocks, MMTE, GUCE, fiche unique)
+function stkLlMmte(st) {
+  if (!st) return { t: "pas encore lu", sub: "", lu: false };
+  if (st.etat === "encours") return { t: "Lecture en cours…", sub: "", lu: false };
+  if (st.etat === "non_trouve") return { t: "Inconnu de MMTE", sub: "", lu: true };
+  if (st.etat !== "trouve") return { t: st.etat === "erreur" ? "Lecture impossible" : "pas encore lu", sub: st.message || "", lu: false };
+  const l = st.liste || {}, h = (st.historique || []).filter((x) => x.existe), last = h[h.length - 1];
+  return { t: l.MANIFESTE || "Manifeste ?", sub: st.copie ? "copie de la page Châssis" : last ? String(last.etape || "").toLowerCase() : "", lu: !st.copie };
+}
+function stkLlGuce(st) {
+  if (!st) return { t: "pas encore lu", sub: "", lu: false };
+  if (st.etat === "encours") return { t: "Lecture en cours…", sub: "", lu: false };
+  if (st.etat === "non_trouve") return { t: "Inconnu du GUCE", sub: "", lu: true };
+  if (st.etat !== "trouve") return { t: st.etat === "erreur" ? "Lecture impossible" : "pas encore lu", sub: st.message || "", lu: false };
+  const k = (h) => { const m = String(h.date || "").match(/(\d{2})\/(\d{2})\/(\d{4})/); return (m ? m[3] + m[2] + m[1] : "") + String(h.heure || ""); };
+  const all = (st.unites || []).flatMap((u) => u.historique || []).sort((a, b) => k(a).localeCompare(k(b)));
+  const last = all[all.length - 1], u0 = (st.unites || [])[0] || {};
+  return { t: last ? last.type || last.operation : (u0.liste && u0.liste.Statut) || "Trouvé", sub: last ? `${last.date || ""} ${last.heure || ""}`.trim() : "", lu: true };
+}
+const stkLlVieux = (st) => !st || st.copie || ["demande", "file", "erreur"].includes(st.etat) || !st.lu_at || Date.now() - Date.parse(st.lu_at) > STK_PF_FRAIS;
 function StkListLookup() {
   const { cfg, openVehicle } = React.useContext(StkCtx);
   const [text, setText] = useState("");
@@ -19,12 +39,62 @@ function StkListLookup() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [filter, setFilter] = useState("tous");
+  const [pf, setPf] = useState({}); // châssis → { mmte, guce }
+  const [lect, setLect] = useState(null); // { total, faits, fini, demande }
+  const lectRef = React.useRef(null);
+  const ext = !!stkBcrVersion();
+  const chargerFiches = async (list) => {
+    const by = {};
+    for (let i = 0; i < list.length; i += 500) {
+      const res = await stkCall("fiches_stockees", { chassis: list.slice(i, i + 500) }).catch(() => []);
+      (res || []).forEach((x) => (by[x.chassis] = { mmte: stkPfStocke(x.fiche, x.copie, "mmte"), guce: stkPfStocke(x.fiche, null, "guce") }));
+    }
+    setPf(by);
+    return by;
+  };
+  // lecture en direct (extension) ou demande à la synchronisation (téléphone, autre poste)
+  const lire = async (list, by, force) => {
+    const aLire = list.filter((c) => force || stkLlVieux((by[c] || {}).mmte) || stkLlVieux((by[c] || {}).guce));
+    if (!aLire.length) return;
+    if (!ext) { stkCall("sync_enqueue", { chassis: aLire.slice(0, 5000), reason: "recherche" }).catch(() => {}); setLect({ total: aLire.length, faits: 0, demande: true }); return; }
+    if (lectRef.current) lectRef.current.stop = true;
+    const etat = { total: aLire.length, faits: 0, stop: false }; lectRef.current = etat; setLect({ ...etat });
+    const file = aLire.slice();
+    const un = async () => {
+      while (file.length && !etat.stop) {
+        const c = file.shift(), cur = by[c] || {};
+        const sites = ["mmte", "guce"].filter((k) => force || stkLlVieux(cur[k]));
+        setPf((x) => ({ ...x, [c]: { ...(x[c] || {}), ...Object.fromEntries(sites.map((k) => [k, x[c] && x[c][k] && x[c][k].etat === "trouve" ? x[c][k] : { etat: "encours" }])) } }));
+        try {
+          const res = await stkBcrCall("search", { chassis: c, sites }, 120e3);
+          const ok = {}; sites.forEach((k) => { const nv = res && res[k]; if (nv && ["trouve", "non_trouve"].includes(nv.etat)) ok[k] = { ...nv, lu_at: new Date().toISOString() }; });
+          setPf((x) => ({ ...x, [c]: { ...(x[c] || {}), ...Object.fromEntries(sites.map((k) => [k, ok[k] || (x[c] && x[c][k] && x[c][k].etat === "trouve" ? x[c][k] : { etat: "erreur", message: (res && res[k] && res[k].message) || "" })])) } }));
+          if (Object.keys(ok).length) stkCall("sync_report", { results: [{ chassis: c, ...ok, want_mmte: !!ok.mmte, want_guce: !!ok.guce }] }).catch(() => {});
+        } catch (e) { setPf((x) => ({ ...x, [c]: { ...(x[c] || {}), ...Object.fromEntries(sites.map((k) => [k, { etat: "erreur", message: stkErrText(e) }])) } })); }
+        etat.faits++; setLect({ ...etat });
+      }
+    };
+    await Promise.all([un(), un()]);
+    setLect({ ...etat, fini: true });
+    stkBcrCall("close", {}, 10000).catch(() => {});
+  };
+  // sans extension : les fiches demandées s'affichent dès que la synchronisation les a lues (vérifié chaque minute, 30 min au plus)
+  useEffect(() => {
+    if (!lect || !lect.demande || !rows) return;
+    const cs = [...new Set(rows.map((x) => x.chassis || stkNormChassis(x.saisi)).filter((c) => c && c.length >= 6))];
+    let n = 0; const t = setInterval(() => { if (++n > 30) return clearInterval(t); if (document.visibilityState === "visible") chargerFiches(cs).catch(() => {}); }, 60e3);
+    return () => clearInterval(t);
+  }, [lect && lect.demande, rows]);
   const run = async (list) => {
     const l = list || stkParsePastedChassis(text);
     if (!l.length) { setErr("Collez au moins un numéro de châssis (un par ligne)."); return; }
     setBusy(true); setErr(""); setRows(null);
     try {
+      if (lectRef.current) lectRef.current.stop = true;
+      setPf({}); setLect(null);
       const res = await stkCall("lookup", { chassis: l.slice(0, 5000) }, false, 90e3); setRows(res);
+      const cs = [...new Set(res.map((x) => x.chassis || stkNormChassis(x.saisi)).filter((c) => c && c.length >= 6))];
+      chargerFiches(cs).then((by) => lire(cs, by, false)).catch(() => {});
       const tr = res.filter((x) => x.trouve).length;
       stkRechLog("liste", l.slice(0, 400).join(" "), { kind: "liste", resume: `${tr} trouvé(s) · ${res.length - tr} inconnu(s)`, payload: { n: l.length, list: l.slice(0, 2500) } });
     } catch (e) { setErr(stkErrText(e)); }
@@ -46,16 +116,21 @@ function StkListLookup() {
   };
   const enriched = (rows || []).map((r) => ({ ...r, sit: stkLookupSituation(r, cfg) }));
   const count = (f) => enriched.filter(f).length;
-  const K = { tous: () => true, en_parc: (r) => !!r.parc, depot: (r) => r.sit.code === "depot", sortis: (r) => r.sit.code === "sorti", introuvables: (r) => !r.trouve };
+  const cle = (r) => r.chassis || stkNormChassis(r.saisi);
+  const fx = (r) => pf[cle(r)] || {};
+  const K = { tous: () => true, en_parc: (r) => !!r.parc, depot: (r) => r.sit.code === "depot", sortis: (r) => r.sit.code === "sorti", introuvables: (r) => !r.trouve,
+    mmte: (r) => (fx(r).mmte || {}).etat === "trouve", guce: (r) => (fx(r).guce || {}).etat === "trouve" };
   const shown = enriched.filter(K[filter]);
   const exportX = () => stkExportXlsx(`Recherche_liste_${stkToday()}`, "Situation d'une liste de châssis", [`Au ${stkFmt(stkToday())}`, `${enriched.length} châssis recherchés`], [
     { h: "Châssis saisi", k: "saisi", w: 22 }, { h: "Châssis en base", x: (r) => (r.trouve ? r.chassis : ""), w: 22 },
     { h: "Retrouvé par", x: (r) => (r.retrouve === "fin" ? "fin du numéro" : r.retrouve === "correction" ? "correction mémorisée" : "") },
-    { h: "Situation", x: (r) => r.sit.label, w: 40 }, { h: "Parc actuel", k: "parc" }, { h: "Entrée au parc", x: (r) => stkFmt(r.entry_date) },
+    { h: "Nos stocks", x: (r) => (r.trouve ? r.sit.label : "Pas dans nos stocks"), w: 40 }, { h: "Parc actuel", k: "parc" }, { h: "Entrée au parc", x: (r) => stkFmt(r.entry_date) },
     { h: "Date de dépôt", x: (r) => stkFmt(r.sit.depot) }, { h: "Marque", k: "marque" }, { h: "Modèle", k: "modele" }, { h: "Navire", k: "navire" },
     { h: "Manifeste", k: "manifeste" }, { h: "BL", k: "bl" }, { h: "Arrivée", x: (r) => stkFmt(r.date_arrivee) },
     { h: "Dernière sortie", x: (r) => (r.sortie ? `${stkFmt(r.sortie.date)} — ${r.sortie.parc}` : "") }, { h: "Déclaration", x: (r) => (r.sortie && r.sortie.justif_numero) || "" },
-    { h: "Suggestion", x: (r) => r.suggestion || "" }
+    { h: "Suggestion", x: (r) => r.suggestion || "" },
+    { h: "MMTE", x: (r) => { const x = stkLlMmte(fx(r).mmte); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 },
+    { h: "GUCE", x: (r) => { const x = stkLlGuce(fx(r).guce); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 }
   ], shown);
   return <>
     <StkPageHead title="Recherche par liste" sub="Collez une liste de châssis (par exemple une demande de la Douane) : l'outil donne pour chacun le parc, la situation, la date de dépôt et la dernière sortie. Les numéros incomplets (6 derniers caractères) sont acceptés." />
@@ -78,25 +153,33 @@ function StkListLookup() {
       {err && <StkMsg tone="err">{err}</StkMsg>}
     </StkCard>
     {rows && <>
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3" data-testid="lookup-kpis">
+      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3" data-testid="lookup-kpis">
         <StkKpi label="Recherchés" value={enriched.length} onClick={() => setFilter("tous")} />
         <StkKpi label="En parc" value={count(K.en_parc)} tone="green" onClick={() => setFilter("en_parc")} />
         <StkKpi label="Dont en dépôt" value={count(K.depot)} tone="rose" onClick={() => setFilter("depot")} />
         <StkKpi label="Sortis" value={count(K.sortis)} tone="slate" onClick={() => setFilter("sortis")} />
-        <StkKpi label="Introuvables" value={count(K.introuvables)} tone="amber" onClick={() => setFilter("introuvables")} />
+        <StkKpi label="Pas dans nos stocks" value={count(K.introuvables)} tone="rose" onClick={() => setFilter("introuvables")} />
+        <StkKpi label="Connus de MMTE" value={count(K.mmte)} tone="violet" onClick={() => setFilter("mmte")} />
+        <StkKpi label="Connus du GUCE" value={count(K.guce)} tone="green" onClick={() => setFilter("guce")} />
       </div>
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#3C3489]/20 bg-[#3C3489]/5 px-3 py-2 text-sm" data-testid="lookup-lecture">
+        <span className="flex-1 text-[#3C3489]">{!lect ? "Fiches MMTE et GUCE à jour (lues il y a moins de 12 h)." : lect.demande ? <>Lecture demandée pour <b>{lect.total}</b> châssis : les fiches s'afficheront dès que la synchronisation les aura lues.</> : lect.fini ? <>Lecture terminée : <b>{lect.faits}</b> châssis lus dans MMTE et le GUCE.</> : <>Lecture en cours dans MMTE et le GUCE : <b>{lect.faits}</b> / {lect.total}…</>}</span>
+        {lect && !lect.fini && !lect.demande && <StkBtn small onClick={() => { if (lectRef.current) lectRef.current.stop = true; }}>Arrêter</StkBtn>}
+        {(!lect || lect.fini || lect.demande) && <StkBtn small kind="primary" onClick={() => { const cs = [...new Set(enriched.map(cle).filter((c) => c && c.length >= 6))]; lire(cs, pf, true); }} data-testid="lookup-lire"><RefreshCw size={14} /> {ext ? "Lire maintenant dans MMTE et le GUCE" : "Demander la lecture"}</StkBtn>}
+      </div>
+
       <StkCard className="p-0 overflow-hidden">
-        <div className="overflow-x-auto"><table className="w-full text-sm min-w-[880px]" data-testid="lookup-table">
+        <div className="overflow-x-auto"><table className="w-full text-sm min-w-[1040px]" data-testid="lookup-table">
           <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-200">
-            <th className="py-2 px-3">Châssis</th><th className="px-2">Véhicule</th><th className="px-2">Navire</th><th className="px-2">Situation</th><th className="px-2">Dépôt</th><th className="px-2">Dernière sortie</th></tr></thead>
+            <th className="py-2 px-3">Châssis</th><th className="px-2">Véhicule</th><th className="px-2">Nos stocks</th><th className="px-2">Dépôt</th><th className="px-2">MMTE</th><th className="px-2">GUCE</th><th className="px-2">Dernière sortie</th></tr></thead>
           <tbody>{shown.map((r) => <tr key={r.saisi} className="border-b border-slate-100 align-top">
-            <td className="py-2 px-3">{r.trouve ? <button className="font-plex-mono font-bold text-[#1B4F8C] underline" onClick={() => openVehicle({ id: r.vehicle_id })}>{r.chassis}</button> : <span className="font-plex-mono font-bold">{r.saisi}</span>}
+            <td className="py-2 px-3">{r.trouve ? <button className="font-plex-mono font-bold text-[#1B4F8C] underline" onClick={() => openVehicle({ id: r.vehicle_id })}>{r.chassis}</button> : <button className="font-plex-mono font-bold text-[#1B4F8C] underline decoration-dotted" title="Ouvrir la fiche MMTE / GUCE" onClick={() => openVehicle({ chassis: cle(r), horsStock: true })}>{r.saisi}</button>}
               {r.retrouve && <div className="text-[11px] text-slate-500">saisi « {r.saisi} » — retrouvé par {r.retrouve === "fin" ? "la fin du numéro" : "une correction mémorisée"}</div>}
               {!r.trouve && r.suggestion && <div className="text-[11px] text-amber-800">Vouliez-vous dire <button className="font-plex-mono underline" onClick={() => openVehicle({ chassis: r.suggestion })}>{r.suggestion}</button> ?</div>}</td>
             <td className="px-2 py-2">{stkVeh(r) || "—"}</td>
-            <td className="px-2 py-2 text-xs">{r.navire}{r.manifeste ? <span className="block text-slate-500">{r.manifeste}</span> : null}</td>
-            <td className="px-2 py-2"><StkBadge tone={r.sit.tone}>{r.sit.label}</StkBadge></td>
+            <td className="px-2 py-2">{r.trouve ? <StkBadge tone={r.sit.tone}>{r.sit.label}</StkBadge> : <StkBadge tone="bg-rose-50 text-rose-800 border-rose-200">Pas dans nos stocks</StkBadge>}</td>
             <td className="px-2 py-2 whitespace-nowrap">{stkFmt(r.sit.depot)}</td>
+            {[stkLlMmte(fx(r).mmte), stkLlGuce(fx(r).guce)].map((x, i) => <td key={i} className="px-2 py-2 text-xs"><span className={x.lu ? "font-semibold text-[#0B1F38]" : "text-slate-400"}>{x.t}</span>{x.sub && <span className="block text-slate-500">{x.sub}</span>}</td>)}
             <td className="px-2 py-2 text-xs">{r.sortie ? <>{stkFmt(r.sortie.date)} — {r.sortie.parc}{r.sortie.justif_numero ? <span className="block text-slate-500">Décl. {r.sortie.justif_numero}</span> : null}</> : "—"}</td>
           </tr>)}</tbody>
         </table></div>
