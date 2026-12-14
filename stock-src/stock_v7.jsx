@@ -133,6 +133,7 @@ function StkListLookup() {
     { h: "Dernière sortie", x: (r) => (r.sortie ? `${stkFmt(r.sortie.date)} — ${r.sortie.parc}` : "") }, { h: "Déclaration", x: (r) => (r.sortie && r.sortie.justif_numero) || "" },
     { h: "Suggestion", x: (r) => r.suggestion || "" },
     { h: "MMTE", x: (r) => { const x = stkLlMmte(fx(r).mmte); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 },
+    { h: "Dernier état connu", x: (r) => { const e = stkEtatConnu({ mmte: fx(r).mmte, guce: fx(r).guce, parcFichier: r.trouve ? r.sit.label : "absent de nos stocks" }); return `${e.conclusion} (${e.source})`; }, w: 50 },
     { h: "GUCE (enregistrement le plus récent)", x: (r) => { const x = stkLlGuce(fx(r).guce); return [x.t, x.sub].filter(Boolean).join(" · "); }, w: 30 },
     { h: "GUCE (enregistrement antérieur)", x: (r) => stkGuceUnites(fx(r).guce).slice(1).map((u, j) => { const y = stkLlGuce(fx(r).guce, j + 1); return [y.t, y.sub].filter(Boolean).join(" · "); }).join(" | "), w: 30 }
   ], shown);
@@ -173,9 +174,9 @@ function StkListLookup() {
       </div>
 
       <StkCard className="p-0 overflow-hidden">
-        <div className="overflow-x-auto"><table className="w-full text-sm min-w-[1040px]" data-testid="lookup-table">
+        <div className="overflow-x-auto"><table className="w-full text-sm min-w-[1240px]" data-testid="lookup-table">
           <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-200">
-            <th className="py-2 px-3">Châssis</th><th className="px-2">Véhicule</th><th className="px-2">Nos stocks</th><th className="px-2">Dépôt</th><th className="px-2">MMTE</th><th className="px-2">GUCE</th><th className="px-2">Dernière sortie</th></tr></thead>
+            <th className="py-2 px-3">Châssis</th><th className="px-2">Véhicule</th><th className="px-2">Nos stocks</th><th className="px-2">Dépôt</th><th className="px-2">MMTE</th><th className="px-2">GUCE</th><th className="px-2">Dernier état connu</th><th className="px-2">Dernière sortie</th></tr></thead>
           <tbody>{shown.map((r) => <tr key={r.saisi} className="border-b border-slate-100 align-top">
             <td className="py-2 px-3">{r.trouve ? <button className="font-plex-mono font-bold text-[#1B4F8C] underline" onClick={() => openVehicle({ id: r.vehicle_id })}>{r.chassis}</button> : <button className="font-plex-mono font-bold text-[#1B4F8C] underline decoration-dotted" title="Ouvrir la fiche MMTE / GUCE" onClick={() => openVehicle({ chassis: cle(r), horsStock: true })}>{r.saisi}</button>}
               {r.retrouve && <div className="text-[11px] text-slate-500">saisi « {r.saisi} » — retrouvé par {r.retrouve === "fin" ? "la fin du numéro" : "une correction mémorisée"}</div>}
@@ -188,6 +189,7 @@ function StkListLookup() {
                 {gOuv[cle(r)] && stkGuceUnites(fx(r).guce).slice(1).map((u, j) => { const y = stkLlGuce(fx(r).guce, j + 1); return <span key={j} className="block mt-1 pt-1 border-t border-dashed border-slate-200 text-slate-500"><span className="text-[10.5px] uppercase tracking-wide">enregistrement antérieur</span><span className="block text-slate-600 font-semibold">{y.t}</span>{y.sub}</span>; })}
                 <button type="button" className="block mt-0.5 text-[11px] font-bold text-[#1B4F8C] underline" onClick={() => setGOuv((o) => ({ ...o, [cle(r)]: !o[cle(r)] }))}>{gOuv[cle(r)] ? "Masquer" : `+ enregistrement GUCE antérieur : ${stkGuceUnites(fx(r).guce).slice(1).map(stkGuceRes).filter(Boolean).join(" ; ")}`}</button>
               </>}</td>)}
+            {(() => { const e = stkEtatConnu({ mmte: fx(r).mmte, guce: fx(r).guce, parcFichier: r.trouve ? r.sit.label : "absent de nos stocks" }); return <td className="px-2 py-2 text-xs max-w-[260px]"><span className="text-[#0B1F38]">{e.conclusion}</span><span className="block text-[10.5px] text-slate-400">{e.source}</span></td>; })()}
             <td className="px-2 py-2 text-xs">{r.sortie ? <>{stkFmt(r.sortie.date)} — {r.sortie.parc}{r.sortie.justif_numero ? <span className="block text-slate-500">Décl. {r.sortie.justif_numero}</span> : null}</> : "—"}</td>
           </tr>)}</tbody>
         </table></div>

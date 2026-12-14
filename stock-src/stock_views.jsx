@@ -511,6 +511,7 @@ function StkVehicleModal({ target, onClose }) {
       <StkFicheLectureBar L={L} />
       {vue === "frise" && <>
         <div className="text-sm text-slate-600">{[v.manifeste && `Manifeste ${v.manifeste}`, v.bl && `BL ${v.bl}`, v.navire].filter(Boolean).join(" · ")}</div>
+        <StkDernierEtat d={d} />
         <StkFrise d={d} />
         <StkGuceHist d={d} />
       </>}

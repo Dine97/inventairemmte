@@ -1,0 +1,9 @@
+-- 6.52 (appliquées en base) :
+-- 060 stock_ptu_resoudre : sortie du PTU aussi d'après le GUCE (« Enlevé / Sortie » après l'entrée au PTU) :
+--     avec demande de transfert (ptu_etats.demande_at ou étape MMTE DEMANDE) → « Enlevé du port (GUCE) » ; sans demande → « Enlèvement direct (GUCE) ».
+--     stock_ptu_vehicules : colonnes source (MMTE / GUCE / fichier du parc / registre MMTE / CVQ MMTE), mmte_at, guce_at ; « Enlevé du port (GUCE) » = enleve_ptu.
+--     stock_ptu_manifestes : idem pour les comptes. Exécution stock_ptu_resoudre(null) le 14/12/2026 : 2 806 sorties sur preuve.
+-- 061 stock_alertes : « sortis_parc » remplace « sans_reception » (déclaration S/C/G, destination du manifeste à titre d'information, derniers statuts MMTE / GUCE,
+--     dates de lecture, alerte = sans déclaration au-delà du délai) ; « ptu_attente » avec derniers statuts MMTE / GUCE et dates de lecture.
+-- 062 stock_import_controle : les absents « déclarés » portent le numéro, la date et le régime de la déclaration.
+-- Fonctions utilitaires (059) : stock_dmy, stock_guce_dernier, stock_mmte_declaration, stock_mmte_derniere.

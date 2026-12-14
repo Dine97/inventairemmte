@@ -450,9 +450,13 @@ const STK_DEVENIR = {
 };
 // 6.43 : date et détail de chaque devenir (preuve MMTE)
 function stkDevenirDetail(r) {
+  const s = stkDevenirDetail0(r), src = r.source ? ` · selon ${r.source === "fichier du parc" ? "le fichier du parc" : r.source === "GUCE" ? "le GUCE" : r.source}${r.source === "MMTE" && r.mmte_at ? " lu le " + stkFmtTs(r.mmte_at) : r.source === "GUCE" && r.guce_at ? " lu le " + stkFmtTs(r.guce_at) : ""}` : "";
+  return s + src;
+}
+function stkDevenirDetail0(r) {
   if (r.devenir === "attente") return `demande validée le ${stkFmt(r.demande_at) || "?"} · toujours au PTU`;
   if (r.devenir === "au_ptu") return `au PTU depuis le ${stkFmt(r.entree_ptu)}`;
-  if (r.devenir === "enleve_ptu") return `constat d'enlèvement du ${stkFmt(r.enleve_at || r.sortie_ptu)} · réception au parc pas encore constatée`;
+  if (r.devenir === "enleve_ptu") return `${r.source === "GUCE" ? "sorti du port" : "constat d'enlèvement"} le ${stkFmt(r.enleve_at || r.sortie_ptu)} · réception au parc pas encore constatée`;
   if (r.devenir === "en_parc") return [r.parc && `reçu au ${r.parc}`, r.recu_at ? `le ${stkFmt(r.recu_at)}` : r.sortie_ptu && `le ${stkFmt(r.sortie_ptu)}`].filter(Boolean).join(" ");
   if (r.devenir === "enleve") return r.sortie_ptu ? `le ${stkFmt(r.sortie_ptu)}` : "";
   return "";

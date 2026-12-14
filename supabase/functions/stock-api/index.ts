@@ -772,7 +772,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     const cfg = { p_seuil: num(s.seuil_alerte, 30), p_duree: num(s.duree_sejour, 365), p_ptu: num(s.delai_ptu, 15), p_transfert: num(s.alerte_transfert, 15), p_ecart: num(s.alerte_ecart_dates, 7) };
     if (p && p.frais) await cacheVider("alertes:");
     const r = await cached("alertes:" + JSON.stringify(cfg), 1800, async () => ({ ...(must(await sb.rpc("stock_alertes", cfg)) as any), calcule_le: new Date().toISOString(), regles: cfg }));
-    if (p && p.resume) { const o: Record<string, number> = {}; for (const k of ["depot", "ptu_attente", "sans_reception", "sans_ptu", "ecart_dates"]) o[k] = (r[k] || []).length; return { ...o, calcule_le: r.calcule_le, regles: r.regles }; }
+    if (p && p.resume) { const o: Record<string, number> = {}; for (const k of ["depot", "ptu_attente", "sortis_parc", "sans_ptu", "ecart_dates"]) o[k] = (r[k] || []).filter((x: any) => k !== "sortis_parc" || x.alerte).length; return { ...o, calcule_le: r.calcule_le, regles: r.regles }; }
     return r;
   },
   // 6.47 : suite d'un import, une étape à la fois (la page affiche l'avancement)
