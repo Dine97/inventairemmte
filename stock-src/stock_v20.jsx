@@ -271,7 +271,7 @@ function StkSyncEnCours({ run, d, onStop, busy }) {
       {!run.ses.guce && <div><b>GUCE non lu</b> : {run.ses.guceMsg || "inaccessible"}.</div>}
     </div>}
     <div className="text-xs text-slate-500">Vous pouvez quitter cette page ou fermer l'outil : la synchronisation continue dans l'extension (Chrome doit rester ouvert, le PC allumé). Un message Windows s'affiche à la fin ou à l'arrêt.</div>
-    {run.phase && run.phase !== "lecture" && <div className="text-xs text-slate-500">Les fiches et la copie avancent après le CVQ, les registres et le tableau de bord MMTE.</div>}
+    {run.phase && run.phase !== "lecture" && <div className="text-xs text-slate-500">Les fiches commencent après le CVQ, les totaux des registres et le tableau de bord MMTE (environ 15 min le jour ; la copie des registres se fait la nuit). L’étape en cours s’affiche ci-dessus.</div>}
     <div className="grid md:grid-cols-3 gap-3">
       <div><div className="text-xs text-slate-500 mb-1">Notre stock lu dans MMTE · {pf} % ({Number(cov.mmte || 0).toLocaleString("fr-FR")} / {Number(cov.presents || 0).toLocaleString("fr-FR")})</div>{bar(pf, "#534AB7")}<div className="text-[11px] text-slate-400 mt-0.5">{run.done} fiche(s) lue(s) depuis le début</div></div>
       <div><div className="text-xs text-slate-500 mb-1">Notre stock lu dans le GUCE · {pg} % ({Number(cov.guce || 0).toLocaleString("fr-FR")} / {Number(cov.presents || 0).toLocaleString("fr-FR")})</div>{bar(pg, "#1B4F8C")}<div className="text-[11px] text-slate-400 mt-0.5">notre stock présent d'abord, puis le reste</div></div>

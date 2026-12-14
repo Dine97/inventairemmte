@@ -133,8 +133,8 @@ async function syncRegistres(start, log, sum) {
     if (d.etat === "ok") { await syncApi("mmte_registres_save", { registres: d.registres.map((r) => ({ ...r, parc_id: null })) }); log(`Registres : liste relue (${d.registres.length})`); }
   }
   let n = 0, buf = [];
-  for (const r of regs) {
-    syncRunning.step = `Registre ${r.company_name}`;
+  for (const [ix, r] of regs.entries()) {
+    syncRunning.step = `Totaux du registre ${r.company_name} (${ix + 1}/${regs.length})`;
     const t = await off("mmteRegistreTotaux", [r, ["entrees", "attente_entree", "attente_sortie", "sorties", "transferees", "a_regulariser"]], 120000).catch(() => null);
     if (t && t.etat === "ok") { buf.push({ company_id: r.company_id, totaux: t.totaux }); n++; }
     if (buf.length >= 5) { await syncApi("mmte_totaux_save", { items: buf }); buf = []; }
@@ -373,16 +373,21 @@ async function syncRun(kind, opts = {}) {
     if (!m.ok || !g.ok) status = "partielle";
     if (m.ok && kind !== "continu" && kind !== "fond") {
       syncRunning.phase = "cvq";
-      if (has("cvq")) try { await syncCvq(start, log, sum, { detail: kind === "complete" }); } catch (e) { status = "partielle"; log("CVQ interrompu : " + (e.message || e)); }
+      // 2.0.0 : le jour, les étapes longues (détail du CVQ, copie des registres, contrôles) cèdent la place aux fiches :
+      // détail du CVQ limité à 8 min, copie des registres et contrôles la nuit (22 h – 6 h, dont la complète de 05:00)
+      const hN = new Date().getHours(), nuitN = hN >= 22 || hN < 6;
+      if (has("cvq")) try { await syncCvq(start, log, sum, { detail: kind === "complete", budgetC: nuitN ? 30 * 60e3 : 8 * 60e3 }); } catch (e) { status = "partielle"; log("CVQ interrompu : " + (e.message || e)); }
       syncRunning.phase = "registres";
       if (has("registres")) try { await syncRegistres(start, log, sum); } catch (e) { status = "partielle"; log("Registres interrompus : " + (e.message || e)); }
-      if (kind === "complete" && has("registres")) { try { await syncRegistresCopie(start, log, sum, 60 * 60e3); } catch (e) { status = "partielle"; log("Copie des registres interrompue : " + (e.message || e)); } }
+      if (kind === "complete" && has("registres") && !nuitN) log("Copie des registres : la nuit (22 h – 6 h), les fiches d'abord");
+      if (kind === "complete" && has("registres") && nuitN) { try { await syncRegistresCopie(start, log, sum, 60 * 60e3); } catch (e) { status = "partielle"; log("Copie des registres interrompue : " + (e.message || e)); } }
       syncRunning.phase = "mmte";
       if (has("mmte")) try { await syncMmteInfos((await syncCfg()).state, log, sum); } catch (e) { log("Tableau de bord / manifestes MMTE : " + (e.message || e)); }
     }
     mmteLu = m.ok;
     // contrôles du dimanche avant la longue lecture
-    if (m.ok && (kind === "dimanche" || (kind === "complete" && new Date().getDay() === 0))) {
+    const hC = new Date().getHours();
+    if (m.ok && (kind === "dimanche" || (kind === "complete" && new Date().getDay() === 0)) && (hC >= 22 || hC < 6 || kind === "dimanche")) {
       try { await syncControles(start, log, sum); } catch (e) { status = "partielle"; log("Contrôles interrompus : " + (e.message || e)); }
     }
     // la complète / rapide du jour est comptée faite dès maintenant (la suite est la lecture de fond) ;
