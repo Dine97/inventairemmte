@@ -115,6 +115,12 @@ function stkBuildIssues(parsed, preview, stockDate, prevCount) {
     const rs = P.reapparus.map((c) => { const r = parsed.rows.find((x) => x.chassis === c); const d = det[c]; return r && row(r, { val: "", why: d ? `Sorti le ${stkFmt(d.exit_date)} de ${d.parc}${d.justif_numero ? ` (déclaration ${d.justif_numero})` : ""} : gardé, il redevient présent` : "Déjà sorti : gardé, il redevient présent", conf: null, act: "garder" }); }).filter(Boolean);
     if (rs.length) out.push({ key: "reapparus", code: "reapparu", rows: rs, title: `${rs.length} véhicule(s) déjà sorti(s) qui réapparaissent`, help: "Un véhicule sorti ne revient normalement pas. Gardez-le s'il est vraiment revenu au parc, refusez la ligne si c'est une erreur du fichier." });
   }
+  // 6.48 : entrée au parc sans passage par un PTU (ordre normal : PTU → parc) — signalé pour investigation, jamais bloquant
+  if (P.sans_ptu && P.sans_ptu.length) {
+    const rs = P.sans_ptu.map((z) => { const r = parsed.rows.find((x) => x.chassis === z.chassis); return r && row(r, { val: "", why: `Manifeste ${z.manifeste || "?"} du ${stkFmt(z.arrivee) || "?"} : aucun passage connu par un PTU`, conf: null, act: "garder" }); }).filter(Boolean);
+    if (rs.length) out.push({ key: "sans_ptu", code: "entree_sans_ptu", info: true, rows: rs, title: `${rs.length} véhicule(s) entré(s) au parc sans être passé(s) par un PTU`,
+      help: "Normalement un véhicule sort d'un PTU (Bénin Manutentions, RTB) pour aller au parc. Ces véhicules sont bien enregistrés ; ils sont seulement signalés pour vérification (manifeste, PTU non suivi, erreur de châssis…)." });
+  }
   if (parsed.skipped && parsed.skipped.length) out.push({ key: "ignorees", code: "ligne_ignoree", noKeep: true,
     rows: parsed.skipped.map((k) => ({ k: "l:" + k.line, chassis: "", line: k.line, valeur: k.valeur, r: null, sug: { val: "", why: "Pas de numéro de châssis lisible : saisissez-le pour ajouter la ligne", conf: null, act: "refuser" } })),
     title: `${parsed.skipped.length} ligne(s) sans châssis lisible`, help: "Ces lignes ont des informations mais pas de numéro de châssis exploitable." });
@@ -122,7 +128,7 @@ function stkBuildIssues(parsed, preview, stockDate, prevCount) {
   if (tot) out.push({ key: "total", code: "total_annonce", global: true, rows: [], title: tot.texte, help: "Le total annoncé par le parc ne correspond pas au nombre de lignes lues : une partie du tableau a peut-être été oubliée." });
   return out;
 }
-const stkIsPending = (i, D) => !D[i.key] || D[i.key].status === "partiel";
+const stkIsPending = (i, D) => !i.info && (!D[i.key] || D[i.key].status === "partiel");
 function stkPendingIssues(issues, decisions) { const D = decisions || {}; return issues.filter((i) => stkIsPending(i, D)); }
 const stkActOf = (d, x) => ((d && d.acts) || {})[x.k] || (d && d.status === "partiel" ? "garder" : x.sug.act);
 const stkValOf = (d, x) => (((d && d.vals) || {})[x.k] !== undefined ? d.vals[x.k] : x.sug.val);
@@ -183,7 +189,7 @@ function stkApplyDecisions(parsed, issues, decisions, byName) {
   const decided = (key) => { const d = D[key]; if (!d) return null; return d.status === "accepte" ? `Accepté tel quel par ${who}` : d.status === "refuse" ? `Refusé par ${who}` : `Corrigé par ${who} : ${summary[key] || ""}`; };
   const anomalies = parsed.anomalies.map((a) => (codeOf[a.code] && D[codeOf[a.code]] ? { ...a, decision: decided(codeOf[a.code]) } : a));
   const known = new Set(parsed.anomalies.map((a) => a.code));
-  issues.filter((i) => !known.has(i.code)).forEach((i) => anomalies.push({ code: i.code, niveau: i.global ? "erreur" : "alerte", texte: i.title, items: i.rows.map((x) => x.chassis || x.valeur).filter(Boolean), decision: decided(i.key) }));
+  issues.filter((i) => !known.has(i.code)).forEach((i) => anomalies.push({ code: i.code, niveau: i.global ? "erreur" : "alerte", texte: i.title, items: i.rows.map((x) => x.chassis || x.valeur).filter(Boolean), decision: i.info ? "Signalé pour vérification (non bloquant)" : decided(i.key) }));
   return { rows: kept, aliases, anomalies, excluded: rows.length !== kept.length || extra.length ? 1 : 0, refused };
 }
 
@@ -203,6 +209,19 @@ const STK_DEC_TONE = { todo: "bg-amber-50 text-amber-900 border-amber-300", part
 const STK_DEC_LABEL = { todo: "À décider", partiel: "En partie décidé", accepte: "Gardé tel quel", corrige: "Corrigé", refuse: "Refusé" };
 const STK_CONF = { sur: ["SÛR", "bg-emerald-100 text-emerald-800"], probable: ["PROBABLE", "bg-amber-100 text-amber-800"] };
 
+// 6.48 : point signalé, non bloquant (aucune décision à prendre)
+function StkIssueInfo({ i }) {
+  const [vue, setVue] = useState(false);
+  return <div className="rounded-xl border-2 border-sky-200 bg-sky-50/50" data-testid={"issue-" + i.key}>
+    <div className="px-4 py-3 flex flex-wrap items-center gap-2">
+      <div className="flex-1 min-w-[240px]"><div className="font-semibold text-[#0B1F38] text-sm">{i.title}</div><div className="text-xs text-slate-600 mt-0.5">{i.help}</div></div>
+      <StkBadge tone="bg-sky-100 text-sky-800 border-sky-200">À signaler · non bloquant</StkBadge>
+      <StkBtn small onClick={() => setVue(!vue)}>{vue ? "Masquer la liste" : "Voir la liste"}</StkBtn>
+      <StkBtn small kind="ghost" onClick={() => stkExportXlsx("Entrees_sans_PTU", "Entrées au parc sans passage par un PTU", [], [{ h: "Châssis", k: "chassis", w: 22 }, { h: "Ligne", k: "line", w: 8 }, { h: "Observation", x: (x) => x.sug.why, w: 60 }], i.rows)}>Excel</StkBtn>
+    </div>
+    {vue && <div className="border-t border-sky-200 px-4 py-3 bg-white rounded-b-xl max-h-[360px] overflow-y-auto"><table className="w-full text-xs"><tbody>{i.rows.map((x) => <tr key={x.k} className="border-b border-slate-100"><td className="py-1 pr-3 font-plex-mono font-bold">{x.chassis}</td><td className="pr-3 text-slate-500">ligne {x.line}</td><td className="text-slate-600">{x.sug.why}</td></tr>)}</tbody></table></div>}
+  </div>;
+}
 // Revue des points à décider (écran d'import et import groupé)
 function StkAnomalyReview({ issues, decisions, setDecisions, stockDate, onEditColumns }) {
   const [open, setOpen] = useState(null);
@@ -256,6 +275,7 @@ function StkAnomalyReview({ issues, decisions, setDecisions, stockDate, onEditCo
       {pending.length > 0 && <StkBtn small onClick={keepAll} data-testid="accept-all">Tout garder tel quel</StkBtn>}
     </div>
     {issues.map((i) => {
+      if (i.info) return <StkIssueInfo key={i.key} i={i} />;
       const d = D[i.key];
       const st = d ? d.status : "todo";
       const isOpen = open === i.key;

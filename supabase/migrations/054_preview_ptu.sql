@@ -1,0 +1,3 @@
+-- 6.48 : stock_preview_import — une sortie de PTU suivie de l'arrivée au parc n'est plus « réapparue » (parcs de type ptu exclus de « gone ») ;
+-- nouvelle clé « sans_ptu » : véhicules entrant au parc sans aucun séjour connu dans un PTU, arrivés (enregistrement MMTE) depuis le début du suivi des PTU
+-- (min(ptu_manifestes.date_arrivee)), hors premier import et hors parcs PTU ; signal non bloquant. Appliquée en base par remplacement du texte de la fonction.

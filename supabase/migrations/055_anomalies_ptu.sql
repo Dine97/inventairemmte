@@ -1,0 +1,1 @@
+-- 6.48 : stock_anomalies — « sortis puis réapparus » exclut les sorties de PTU (ps.type is distinct from 'ptu'). Appliquée en base par remplacement du texte de la fonction.
