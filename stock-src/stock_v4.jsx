@@ -32,6 +32,19 @@ function StkImportEtapes({ e }) {
     <div className="text-[11.5px] text-slate-500">Ne fermez pas cette page avant la fin. L'enregistrement d'un gros fichier peut prendre une à deux minutes.</div>
   </div>;
 }
+// 6.49 : vérifier un châssis sans quitter l'écran d'import (la fiche s'ouvre par-dessus)
+function StkImportVerif() {
+  const { openVehicle, go } = React.useContext(StkCtx);
+  const [q, setQ] = useState("");
+  const ok = () => { const t = q.trim(); if (!t) return; if (stkChassisComplet(t)) openVehicle({ chassis: t, horsStock: true }); else go("search", { q: t }); };
+  return <form onSubmit={(e) => { e.preventDefault(); ok(); }} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E8] bg-[#F4F8FC] px-3 py-2" data-testid="import-verif">
+    <Search size={15} className="text-[#1B4F8C]" />
+    <span className="text-xs font-bold text-[#123A66]">Vérifier un châssis avant de valider :</span>
+    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Châssis complet ou fin de châssis" className={`${stkInput} flex-1 min-w-[180px] !py-1.5 font-plex-mono`} />
+    <StkBtn small kind="primary" type="submit">Voir la fiche</StkBtn>
+    <span className="w-full text-[11px] text-slate-500">La fiche (nos stocks, MMTE, GUCE) s'ouvre par-dessus ; vous pouvez aussi aller sur un autre écran : l'import en cours est conservé tant que la page n'est pas actualisée.</span>
+  </form>;
+}
 function stkCommitPayload({ parsed, parcName, date, file, comment, forced, synonyms, applied }) {
   const first = parsed.sheets.filter((s) => s.role === "stock")[0];
   const newSyn = [];
@@ -279,7 +292,8 @@ function StkBulkImport() {
   };
 
   return <>
-    <StkPageHead title="Import groupé du lundi" sub="Déposez d'un coup tous les fichiers reçus des parcs. L'outil reconnaît le parc de chaque fichier (par son nom ou par la forme de son tableau), compare avec le dernier stock de chaque parc, puis importe tout à la suite." right={<StkBtn small onClick={() => go("import")}><Upload size={14} /> Import d'un seul fichier</StkBtn>} />
+    <StkPageHead title="Import groupé du lundi" sub="Déposez d'un coup tous les fichiers reçus des parcs. L'outil reconnaît le parc de chaque fichier (par son nom ou par la forme de son tableau), compare avec le dernier stock de chaque parc, puis importe tout à la suite." right={<StkBtn small onClick={() => go("import")}><Upload size={14} />
+    <StkImportVerif /> Import d'un seul fichier</StkBtn>} />
     <StkCard className="p-4 md:p-5 space-y-4">
       <div className="grid md:grid-cols-3 gap-3">
         <StkField label="Date du stock par défaut" hint="Utilisée quand la date n'est pas lue dans le nom ou l'en-tête du fichier. Chaque date reste modifiable dans le tableau."><input type="date" value={date} disabled={running} onChange={(e) => setDate(e.target.value)} className={stkInput} data-testid="bulk-date" /></StkField>
@@ -296,7 +310,7 @@ function StkBulkImport() {
     {items.length > 0 && <StkCard className="p-0 overflow-hidden">
       <div className="overflow-x-auto"><table className="w-full text-sm min-w-[860px]" data-testid="bulk-table">
         <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200 bg-slate-50">
-          <th className="py-2.5 px-3 w-8"></th><th className="px-2">Fichier</th><th className="px-2 w-48">Parc</th><th className="px-2 w-40">Date du stock</th><th className="px-2 text-right">Véhicules</th><th className="px-2 text-right">Entrées</th><th className="px-2 text-right">Sorties</th><th className="px-2">État</th><th className="px-2"></th>
+          <th className="py-2.5 px-3 w-8"></th><th className="px-2">Fichier</th><th className="px-2 w-48">Parc</th><th className="px-2 w-40">Date du stock</th><th className="px-2 text-right">Véhicules</th><th className="px-2 text-right">Entrées</th><th className="px-2 text-right" title="Absents du fichier : sortie, ou transfert parc à parc (confirmé ensuite par MMTE et GUCE)">Sorties / transferts</th><th className="px-2">État</th><th className="px-2"></th>
         </tr></thead>
         <tbody>{items.map((x) => {
           const pv = x.preview, ps = x.parsed;

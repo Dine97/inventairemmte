@@ -53,6 +53,8 @@ function StkApp({ parcsList, isAdmin, section, setSection, userName }) {
     go: (s, preset) => { if (s === "search") setSearchPreset(preset || null); if (s === "import") setImportPreset(preset || null); if (s === "saisie") setMovePreset(preset || null); setSection(s); },
     reloadDash, reloadAll: load, toast: setToast
   };
+  const [importVus, setImportVus] = useState({});
+  useEffect(() => { if ((section === "import" || section === "bulk") && !importVus[section]) setImportVus((v) => ({ ...v, [section]: true })); }, [section]);
   let body = null;
   if (section === "parc" && parcId) body = <StkParc key={parcId + ":" + (parcTab || "")} parcId={parcId} initialTab={parcTab} />;
   else if (section === "agrements") body = <StkAgrements />;
@@ -66,8 +68,7 @@ function StkApp({ parcsList, isAdmin, section, setSection, userName }) {
   else if (section === "rapport") body = <StkReport />;
   else if (section === "anomalies") body = <StkAnomalies />;
   else if (section === "mmte") body = <StkMmteCheck />;
-  else if (section === "import") body = <StkImport preset={importPreset} />;
-  else if (section === "bulk") body = <StkBulkImport />;
+  else if (section === "import" || section === "bulk") body = null; // 6.49 : écrans d'import gardés en mémoire (voir plus bas)
   else if (section === "couverture") body = <StkCoverage />;
   else if (section === "liste") body = <StkListLookup />;
   else if (section === "manifestes" || section === "navires") body = <StkManifests />;
@@ -87,6 +88,9 @@ function StkApp({ parcsList, isAdmin, section, setSection, userName }) {
       </div>}
       <StkBellBar />
       {body}
+      {/* 6.49 : les écrans d'import restent ouverts quand on va voir une fiche, une recherche ou un parc : rien n'est perdu */}
+      {importVus.import && <div style={{ display: section === "import" ? "" : "none" }}><StkImport key={JSON.stringify(importPreset || {})} preset={importPreset} /></div>}
+      {importVus.bulk && <div style={{ display: section === "bulk" ? "" : "none" }}><StkBulkImport /></div>}
     </div>
     {vehicle && <StkVehicleModal key={JSON.stringify(vehicle)} target={vehicle} onClose={() => setVehicle(null)} />}
     {toast && <div className="mmte-toast no-print" role="status">{toast}</div>}

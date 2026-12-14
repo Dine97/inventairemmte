@@ -132,7 +132,8 @@ function StkImport({ preset }) {
   </>;
 
   return <>
-    <StkPageHead title="Importer le stock d'un parc" sub="Choisissez le parc et déposez le ou les fichiers reçus (Excel, CSV ou PDF ; stock, entrées et sorties, une ou plusieurs feuilles). L'outil reconnaît chaque tableau et compare avec le dernier stock du parc." right={<StkBtn small onClick={() => C.go("bulk")}><StkIc.Layers size={14} /> Plusieurs fichiers : import groupé</StkBtn>} />
+    <StkPageHead title="Importer le stock d'un parc" sub="Choisissez le parc et déposez le ou les fichiers reçus (Excel, CSV ou PDF ; stock, entrées et sorties, une ou plusieurs feuilles). L'outil reconnaît chaque tableau et compare avec le dernier stock du parc." right={<StkBtn small onClick={() => C.go("bulk")}><StkIc.Layers size={14} />
+    <StkImportVerif /> Plusieurs fichiers : import groupé</StkBtn>} />
     <StkCard className="p-4 md:p-5 space-y-4">
       <div className="grid md:grid-cols-3 gap-3">
         <StkField label="Parc"><ParcAutocomplete value={parc} onChange={setParc} parcsList={parcNames} /></StkField>
@@ -193,7 +194,7 @@ function StkImport({ preset }) {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <StkKpi label="Véhicules dans le fichier" value={pv.nb_chassis} />
             <StkKpi label="Entrées" value={pv.entrees.length} tone="green" onClick={() => setShowList({ title: "Entrées", items: pv.entrees })} />
-            <StkKpi label="Sorties" value={pv.sorties.length} tone="rose" onClick={() => setShowList({ title: "Sorties", items: pv.sorties })} />
+            <StkKpi label="Sorties ou transferts" sub="absents du fichier : sortie, ou transfert parc à parc" value={pv.sorties.length} tone="rose" onClick={() => setShowList({ title: "Absents du fichier : sorties ou transferts parc à parc", note: "Sauf déclaration, un véhicule absent peut avoir été transféré vers un autre parc : l'outil le confirme ensuite avec l'historique MMTE et GUCE du châssis.", items: pv.sorties })} />
             <StkKpi label="Inchangés" value={pv.inchanges} tone="slate" />
           </div>}
         {tooOld && <StkMsg tone="warn">Ce fichier est <b>antérieur</b> au dernier import du parc (stock du {stkFmt(lastDate)}). Il sera inséré à sa date et tout l'historique du parc sera recalculé automatiquement ; les justificatifs déjà saisis sont conservés. Les chiffres ci-dessus sont indicatifs.</StkMsg>}
@@ -208,7 +209,7 @@ function StkImport({ preset }) {
       </StkCard>}
     </>}
     {editMap && <StkMappingModal sheet={editMap} wb={wb} onClose={() => setEditMap(null)} onApply={(m, hr) => { const f = { ...forced, [editMap.name]: { mapping: m, header_row: hr } }; setForced(f); setEditMap(null); analyse(wb, parc.trim().toUpperCase(), f); }} />}
-    {showList && <StkModal title={showList.title} onClose={() => setShowList(null)}><div className="font-plex-mono text-sm columns-1 md:columns-2 gap-6">{showList.items.map((x, i) => <div key={i} className="py-0.5 break-all">{x}</div>)}</div></StkModal>}
+    {showList && <StkModal title={showList.title} onClose={() => setShowList(null)}>{showList.note && <div className="text-xs text-slate-600 mb-2">{showList.note}</div>}<div className="text-[11px] text-slate-500 mb-2">Cliquez sur un châssis pour ouvrir sa fiche (nos stocks, MMTE, GUCE).</div><div className="font-plex-mono text-sm columns-1 md:columns-2 gap-6">{showList.items.map((x, i) => <div key={i} className="py-0.5 break-all"><button type="button" className="text-[#1B4F8C] underline decoration-dotted" onClick={() => C.openVehicle({ chassis: x, horsStock: true })}>{x}</button></div>)}</div></StkModal>}
   </>;
 }
 // Rôle de chaque feuille (ou tableau d'un PDF) : reconnu automatiquement, modifiable

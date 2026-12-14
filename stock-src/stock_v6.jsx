@@ -224,6 +224,7 @@ function StkIssueInfo({ i }) {
 }
 // Revue des points à décider (écran d'import et import groupé)
 function StkAnomalyReview({ issues, decisions, setDecisions, stockDate, onEditColumns }) {
+  const C2 = React.useContext(StkCtx);
   const [open, setOpen] = useState(null);
   const [draft, setDraft] = useState({});
   const [filter, setFilter] = useState("");
@@ -319,7 +320,7 @@ function StkAnomalyReview({ issues, decisions, setDecisions, stockDate, onEditCo
             <tbody>{shown.map((x) => { const r = x.r || (x.lines && x.lines[0]) || {};
               return <tr key={x.k} className={`border-b border-slate-100 ${dAct(x) === "refuser" ? "bg-rose-50/40" : ""}`}>
                 <td className="px-2 py-1.5 text-slate-400 whitespace-nowrap">{x.line}</td>
-                <td className="px-2 font-plex-mono font-bold">{x.valeur || x.chassis}</td>
+                <td className="px-2 font-plex-mono font-bold">{x.chassis && !x.valeur ? <button type="button" className="text-[#1B4F8C] underline decoration-dotted" title="Ouvrir la fiche (nos stocks, MMTE, GUCE)" onClick={() => C2.openVehicle({ chassis: x.chassis, horsStock: true })}>{x.chassis}</button> : x.valeur || x.chassis}</td>
                 <td className="px-2">{[r.marque, r.modele, r.annee].filter(Boolean).join(" ")}{r.navire ? <span className="text-slate-400"> · {r.navire}</span> : ""}</td>
                 <td className="px-2 py-1">{i.key === "reapparus" ? "" : editor(x, i)}</td>
                 <td className="px-2 text-slate-600">{x.sug.why}{x.sug.conf && <span className={`ml-1 rounded px-1.5 py-px text-[10px] font-extrabold ${STK_CONF[x.sug.conf][1]}`}>{STK_CONF[x.sug.conf][0]}</span>}</td>
