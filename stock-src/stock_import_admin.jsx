@@ -15,6 +15,7 @@ function StkImport({ preset }) {
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState("");
   const [prog, setProg] = useState(null);
+  const [etapes, setEtapes] = useState(null);
   const [err, setErr] = useState("");
   const [result, setResult] = useState(null);
   const [editMap, setEditMap] = useState(null);
@@ -41,9 +42,12 @@ function StkImport({ preset }) {
     } catch (e) { setErr(stkErrText(e)); }
     setBusy("");
   };
-  const onFile = async (list) => {
-    const fl = Array.from(list || []).filter(Boolean);
-    if (!fl.length) return;
+  // 6.47 : les fichiers s'ajoutent (stock, entrées, sorties d'un même parc) au lieu de remplacer les précédents
+  const onFile = async (list, remplacer) => {
+    const nouv = Array.from(list || []).filter(Boolean);
+    const deja = remplacer ? [] : files.filter((f) => !nouv.some((n) => n.name === f.name && n.size === f.size));
+    const fl = deja.concat(nouv);
+    if (!fl.length) { reset(); return; }
     const f = fl[0];
     setFiles(fl); setResult(null); setForced({}); setRoles({}); setParsed(null); setPreview(null); setErr(""); setMoveRes(null);
     if (!parc) { const g = parcNames.find((n) => fl.some((x) => stkNorm(x.name).includes(stkNorm(n)))); if (g) setParc(g); }
@@ -111,10 +115,10 @@ function StkImport({ preset }) {
     if (!parsed || !parcOk) return;
     setBusy("Enregistrement de l'import..."); setErr("");
     try {
-      const res = await stkCall("commit_import", stkCommitPayload({ parsed, parcName: parc, date, file, comment, forced, synonyms: tpl.synonyms, applied }));
-      setResult(res); setBusy(""); if (typeof stkSpecsKick === "function") stkSpecsKick();
+      const res = await stkImportEtapes(stkCommitPayload({ parsed, parcName: parc, date, file, comment, forced, synonyms: tpl.synonyms, applied }), setEtapes);
+      setResult(res); setBusy(""); setEtapes(null); if (typeof stkSpecsKick === "function") stkSpecsKick();
       reloadDash();
-    } catch (e) { setBusy(""); setErr(stkErrText(e)); }
+    } catch (e) { setBusy(""); setEtapes(null); setErr(stkErrText(e)); }
   };
   const reset = () => { setFiles([]); setRoles({}); setMoveRes(null); setWb(null); setParsed(null); setPreview(null); setResult(null); setForced({}); setComment(""); if (inputRef.current) inputRef.current.value = ""; };
 
@@ -137,12 +141,20 @@ function StkImport({ preset }) {
       </div>
       <label className="block rounded-2xl border-2 border-dashed border-[#1B4F8C]/30 bg-[#F4F8FC] hover:bg-[#EAF1FA] p-6 text-center cursor-pointer"
         onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); onFile(e.dataTransfer.files); }}>
-        <input ref={inputRef} type="file" multiple className="hidden" accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.csv,.txt,.pdf" onChange={(e) => onFile(e.target.files)} data-testid="import-files" />
+        <input ref={inputRef} type="file" multiple className="hidden" accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.csv,.txt,.pdf" onChange={(e) => { onFile(e.target.files); e.target.value = ""; }} data-testid="import-files" />
         <FileSpreadsheet size={30} className="mx-auto text-[#1B4F8C]" />
-        <div className="font-bold text-[#123A66] mt-2">{files.length ? files.map((f) => f.name).join(" · ") : "Déposer le ou les fichiers ici, ou cliquer pour les choisir"}</div>
-        <div className="text-xs text-slate-500 mt-1">{files.length ? `${files.length} fichier(s) · ${(file.size / 1024).toFixed(0)} Ko · cliquer pour changer` : "Plusieurs fichiers possibles pour le même parc : stock, entrées, sorties (Excel ou PDF)"}</div>
+        <div className="font-bold text-[#123A66] mt-2">{files.length ? "Ajouter un autre fichier pour ce parc (entrées, sorties…)" : "Déposer le ou les fichiers ici, ou cliquer pour les choisir"}</div>
+        <div className="text-xs text-slate-500 mt-1">{files.length ? "Les fichiers s'ajoutent à ceux déjà choisis : ils sont lus ensemble." : "Plusieurs fichiers possibles pour le même parc : stock, entrées, sorties (Excel ou PDF), en une fois ou l'un après l'autre"}</div>
       </label>
-      {busy && <StkMsg tone="info">{busy}{prog && <div className="mt-2"><StkProgressBar p={prog} size={file && file.size} /></div>}</StkMsg>}
+      {files.length > 0 && <div className="flex flex-wrap items-center gap-2" data-testid="import-file-list">
+        <span className="text-xs font-bold text-slate-500">{files.length} fichier{files.length > 1 ? "s" : ""} · {(file.size / 1024).toFixed(0)} Ko :</span>
+        {files.map((f, i) => <span key={f.name + i} className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD8E8] bg-white pl-2.5 pr-1 py-1 text-xs font-semibold text-[#0B1F38]">
+          <FileSpreadsheet size={13} className="text-[#1B4F8C]" />{f.name}
+          <button type="button" disabled={!!busy} title="Retirer ce fichier" className="w-5 h-5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-700" onClick={() => onFile(files.filter((_, j) => j !== i), true)}>×</button>
+        </span>)}
+        <button type="button" disabled={!!busy} className="text-xs underline text-slate-500" onClick={() => onFile([], true)}>Tout retirer</button>
+      </div>}
+      {etapes ? <StkImportEtapes e={etapes} /> : busy && <StkMsg tone="info">{busy}{prog && <div className="mt-2"><StkProgressBar p={prog} size={file && file.size} /></div>}</StkMsg>}
       {err && <StkMsg tone="err">{err}</StkMsg>}
     </StkCard>
 

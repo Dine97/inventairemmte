@@ -3,6 +3,35 @@
 // ============================================================
 
 // Données envoyées au serveur pour un import (utilisé par l'import simple et l'import groupé)
+// 6.47 : import enregistré étape par étape, pour montrer l'avancement (et ne plus dépasser le temps maximum du serveur)
+const STK_IMPORT_ETAPES = [["enreg", "Enregistrement du stock et calcul des entrées / sorties"], ["dates", "Dates de départ alignées sur MMTE"], ["ptu", "Sorties des PTU contrôlées"], ["lecture", "Véhicules mis en lecture MMTE / GUCE"]];
+async function stkImportEtapes(payload, onStep) {
+  const t0 = Date.now(), etat = {};
+  const step = (k, st) => { etat[k] = st; onStep && onStep({ ...etat, t0 }); };
+  step("enreg", "encours");
+  const res = await stkCall("commit_import", payload, false, 300e3);
+  step("enreg", "ok");
+  const chassis = (payload.rows || []).map((r) => r && r.chassis).filter(Boolean);
+  for (const k of ["dates", "ptu", "lecture"]) {
+    step(k, "encours");
+    try { await stkCall("import_suite", { import_id: res.import_id, etape: k, chassis }, false, 180e3); step(k, "ok"); }
+    catch (e) { step(k, "erreur"); } // l'import est déjà enregistré : une étape de suite manquée sera refaite par la synchronisation
+  }
+  return res;
+}
+function StkImportEtapes({ e }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  if (!e) return null;
+  const n = STK_IMPORT_ETAPES.filter(([k]) => e[k] === "ok" || e[k] === "erreur").length, s = Math.round((Date.now() - e.t0) / 1000);
+  return <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 space-y-2" data-testid="import-etapes">
+    <div className="flex items-center gap-2 text-sm font-bold text-[#0B1F38]"><span className="flex-1">Import en cours : étape {Math.min(n + 1, STK_IMPORT_ETAPES.length)} sur {STK_IMPORT_ETAPES.length}</span><span className="text-xs font-normal text-slate-500">{Math.floor(s / 60) ? `${Math.floor(s / 60)} min ` : ""}{s % 60} s</span></div>
+    <div className="h-2 rounded-full bg-white overflow-hidden"><div className="h-full bg-[#1B4F8C] transition-all" style={{ width: `${Math.max(4, (n / STK_IMPORT_ETAPES.length) * 100)}%` }} /></div>
+    <ol className="space-y-1 text-[13px]">{STK_IMPORT_ETAPES.map(([k, l]) => <li key={k} className={`flex items-center gap-2 ${e[k] === "ok" ? "text-emerald-700" : e[k] === "erreur" ? "text-amber-800" : e[k] === "encours" ? "text-[#0B1F38] font-semibold" : "text-slate-400"}`}>
+      <span className="w-4 text-center">{e[k] === "ok" ? "✓" : e[k] === "erreur" ? "!" : e[k] === "encours" ? "…" : "·"}</span>{l}{e[k] === "erreur" ? " — sera refait par la synchronisation" : ""}</li>)}</ol>
+    <div className="text-[11.5px] text-slate-500">Ne fermez pas cette page avant la fin. L'enregistrement d'un gros fichier peut prendre une à deux minutes.</div>
+  </div>;
+}
 function stkCommitPayload({ parsed, parcName, date, file, comment, forced, synonyms, applied }) {
   const first = parsed.sheets.filter((s) => s.role === "stock")[0];
   const newSyn = [];
@@ -222,7 +251,7 @@ function StkBulkImport() {
           const ap = g.filter((it) => it.parsed.rows.length).map((it) => stkApplyDecisions(it.parsed, issuesOf(it), it.decisions || {}, me) || { rows: it.parsed.rows, anomalies: it.parsed.anomalies, aliases: [] });
           const seen = new Set();
           const applied = { rows: [].concat(...ap.map((a) => a.rows)).filter((r) => (seen.has(r.chassis) ? false : seen.add(r.chassis))), anomalies: [].concat(...ap.map((a) => a.anomalies || [])), aliases: [].concat(...ap.map((a) => a.aliases || [])) };
-          res = await stkCall("commit_import", stkCommitPayload({ parsed: parsedG, parcName, date: d, file: fileInfo, comment: g.length > 1 ? `Import groupé (${g.length} fichiers réunis)` : "Import groupé", forced: {}, synonyms: R.synonyms, applied }));
+          res = await stkImportEtapes(stkCommitPayload({ parsed: parsedG, parcName, date: d, file: fileInfo, comment: g.length > 1 ? `Import groupé (${g.length} fichiers réunis)` : "Import groupé", forced: {}, synonyms: R.synonyms, applied }), (e) => g.forEach((it) => upd(it.id, { etapes: e })));
         }
         g.forEach((it, i) => upd(it.id, { status: "ok", result: i === 0 ? res : { ...res, follower: true } }));
       } catch (e) { g.forEach((it) => upd(it.id, { status: "echec", err: stkErrText(e) })); }
@@ -298,7 +327,7 @@ function StkBulkImport() {
             <td className="px-2 py-2.5 text-right font-plex-mono font-bold">{res && res.follower ? <span className="text-[10px] text-slate-500 font-sans">réuni</span> : res ? (res.moves ? "—" : res.nb_chassis) : ps && ps.rows.length ? ps.unique : ps && ps.declMoves ? <span className="text-[10px] text-slate-500 font-sans">{ps.declMoves.entrees.length} E · {ps.declMoves.sorties.length} S</span> : "—"}</td>
             <td className="px-2 py-2.5 text-right font-plex-mono text-emerald-700">{res && res.follower ? "" : res ? (res.is_initial ? "initial" : res.entrees) : several ? <span className="text-[10px] text-slate-500 font-sans">à l'import</span> : pv ? (pv.is_initial ? "initial" : <button className="underline" onClick={() => setShowList({ title: `${x.parc} — entrées`, items: pv.entrees })}>{pv.entrees.length}</button>) : "—"}</td>
             <td className="px-2 py-2.5 text-right font-plex-mono text-rose-700">{res && res.follower ? "" : res ? (res.is_initial ? "" : res.sorties + (res.transferts ? ` (+${res.transferts} tr.)` : "")) : several ? "" : pv && !pv.is_initial ? <button className="underline" onClick={() => setShowList({ title: `${x.parc} — sorties`, items: pv.sorties })}>{pv.sorties.length}</button> : "—"}</td>
-            <td className="px-2 py-2.5"><StkBadge tone={tone}>{label}</StkBadge></td>
+            <td className="px-2 py-2.5"><StkBadge tone={tone}>{label}</StkBadge>{x.status === "import" && x.etapes && (() => { const n = STK_IMPORT_ETAPES.filter(([k]) => ["ok", "erreur"].includes(x.etapes[k])).length, cur = STK_IMPORT_ETAPES.find(([k]) => x.etapes[k] === "encours"); return <span className="block text-[11px] text-sky-800 mt-0.5">Étape {Math.min(n + 1, 4)}/4{cur ? " · " + cur[1].toLowerCase() : ""}</span>; })()}</td>
             <td className="px-2 py-2 text-right whitespace-nowrap">
               {x.status === "ok" ? <StkBtn small kind="ghost" onClick={() => openParc(res.parc_id)}>Voir</StkBtn>
                 : !running && <StkBtn small kind="ghost" onClick={() => remove(x.id)} aria-label="Retirer">Retirer</StkBtn>}

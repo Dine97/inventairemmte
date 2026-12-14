@@ -750,15 +750,27 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
       await sb.from("chassis_aliases").upsert(ali, { onConflict: "alias" });
       await audit(who, "correction_chassis", "import", res.import_id, `${ali.length} correction(s) de châssis mémorisée(s) : ${ali.slice(0, 5).map((a: any) => a.alias + " → " + a.chassis).join(", ")}${ali.length > 5 ? "…" : ""}`);
     }
-    // 6.26 : nouveaux châssis de l'import lus dans MMTE et le GUCE par le poste synchroniseur
-    try { await sb.rpc("sync_enqueue_new", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "")).filter(Boolean).slice(0, 6000), p_reason: "import", p_prio: 5, p_by: who.name }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
-    // 6.39 : sorties et transferts déclarés par le parc → fiches MMTE et GUCE relues pour confirmer
     await cacheVider("dash:"); await cacheVider("manif:"); await cacheVider("anomalies:");
-    try { await sb.rpc("stock_mouvements_import", { p_import: res.import_id }); } catch (_e) { /* la file d'attente ne bloque jamais un import */ }
-    try { await sb.rpc("stock_ptu_resoudre", { p_chassis: p.rows.map((r: any) => String(r && r.chassis || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "")).filter((c: string) => c.length >= 6).slice(0, 8000) }); } catch (_e) { /* idem */ }
-    await recaleDates(null);
+    // 6.47 : les traitements qui suivent l'import (dates MMTE, PTU, file de lecture) passent par « import_suite », étape par étape, pour afficher la progression
     await audit(who, "import", "import", res.import_id, `${p.parc_name} — stock du ${p.stock_date} — ${p.file_name || ""} : ${res.nb_chassis} châssis, ${res.entrees} entrées, ${res.sorties} sorties, ${res.transferts} transferts`);
     return res;
+  },
+
+  // 6.47 : suite d'un import, une étape à la fois (la page affiche l'avancement)
+  async import_suite(p, who) {
+    await can(who, "importer");
+    const id = Number(p.import_id); if (!id) throw new ApiError("DONNEES_INCOMPLETES");
+    const ch = (Array.isArray(p.chassis) ? p.chassis : []).map((c: any) => String(c || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "")).filter((c: string) => c.length >= 6).slice(0, 8000);
+    const etape = String(p.etape || "");
+    if (etape === "dates") { await recaleDates(ch); return { ok: true }; }
+    if (etape === "ptu") { try { await sb.rpc("stock_ptu_resoudre", { p_chassis: ch }); } catch (_e) { /* jamais bloquant */ } return { ok: true }; }
+    if (etape === "lecture") {
+      try { await sb.rpc("sync_enqueue_new", { p_chassis: ch.slice(0, 6000), p_reason: "import", p_prio: 5, p_by: who.name }); } catch (_e) { /* idem */ }
+      try { await sb.rpc("stock_mouvements_import", { p_import: id }); } catch (_e) { /* idem */ }
+      await cacheVider("dash:"); await cacheVider("manif:"); await cacheVider("anomalies:");
+      return { ok: true };
+    }
+    throw new ApiError("ETAPE_INCONNUE");
   },
 
   async imports(p) {
