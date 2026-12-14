@@ -19,10 +19,20 @@ async function syncApi(action, params, key) {
   if (!k) throw new Error("Poste non désigné comme poste synchroniseur.");
   const r = await withTimeout(fetch(SYNC_API, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ action, sync_key: k, params: params || {} }) }), 200000);
   const j = await r.json().catch(() => ({}));
-  if (!j.ok) throw new Error(j.error || "Erreur du serveur (" + r.status + ")");
+  if (!j.ok) {
+    if (j.error === "CLE_POSTE_INVALIDE") alerteCle().catch(() => {});
+    throw new Error(j.error || "Erreur du serveur (" + r.status + ")");
+  }
   return j.data;
 }
 async function off(fn, args, t) { return offJob(fn, args, t); }
+// 1.9.9 : clé du poste refusée par le serveur → une seule notification Windows par jour
+async function alerteCle() {
+  const today = new Date().toISOString().slice(0, 10), { state } = await syncCfg();
+  if (state.alerteCle === today) return;
+  await syncSaveState({ alerteCle: today });
+  if (chrome.notifications) chrome.notifications.create("bc-cle", { type: "basic", iconUrl: "icone128.png", title: "Synchronisation arrêtée", message: "Ce poste n'est plus reconnu comme poste synchroniseur. Ouvrez l'outil (Synchronisation › Poste synchroniseur) pour le désigner à nouveau.", priority: 2 });
+}
 // session ouverte, sinon connexion automatique avec les identifiants des réglages
 async function syncSession(site, cfg) {
   const st = await off(site === "mmte" ? "mmteStatus" : "guceStatus", [], 40000).catch((e) => ({ etat: "erreur", message: String(e.message || e) }));
@@ -307,7 +317,11 @@ async function syncJusquauBout(kind, ses, log, sum, cfg, mode, quoi = { fiches: 
     // 1.9.8 : seulement les catégories demandées (fiches véhicules, copie de la page Châssis)
     const q = quoi.fiches ? await syncQueue(ses, log, sum, { cfg, backfill: 1e9, budget: 5 * 60e3, quiet: true }) : { vide: true };
     let c = { complete: !ses.mmte || !quoi.copie, erreur: false };
-    if (quoi.copie && ses.mmte && !syncRunning.interrompre) { try { c = await syncChassisCopie(log, sum, 5 * 60e3, { sansNouveautes: nouveautesFaites, quiet: true }); nouveautesFaites = true; } catch (e) { c = { complete: false, erreur: true }; } }
+    // 1.9.9 : le jour, tout le temps va aux fiches ; la copie de la page Châssis se fait la nuit (22 h – 6 h) ou quand la file est vide
+    const hNow = new Date().getHours(), nuit = hNow >= 22 || hNow < 6;
+    const copieMaintenant = !quoi.fiches || nuit || q.vide;
+    if (quoi.copie && ses.mmte && !copieMaintenant) c = { complete: false, erreur: false, differee: true };
+    if (quoi.copie && ses.mmte && copieMaintenant && !syncRunning.interrompre) { try { c = await syncChassisCopie(log, sum, 5 * 60e3, { sansNouveautes: nouveautesFaites, quiet: true }); nouveautesFaites = true; } catch (e) { c = { complete: false, erreur: true }; } }
     syncRunning.reste = { file: !q.vide, copie: !c.complete };
     if (q.vide && c.complete) {
       if (mode.type === "sansfin" || mode.type === "duree") { // tout est lu : on attend les nouveautés (recherches, imports, nouveaux châssis)
@@ -341,6 +355,7 @@ async function syncRun(kind, opts = {}) {
   clearInterval(syncKeep); syncKeep = setInterval(() => { chrome.runtime.getPlatformInfo(() => {}); }, 20000);
   const lines = []; const log = (t) => { lines.push(`${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} ${t}`); };
   const sum = {}; let status = "ok"; let start = null; let mmteLu = false; let raisonFond = "";
+  syncRunning.sum = sum; syncRunning.vuAt = Date.now(); syncRunning.sig = "";
   // 1.9.7 : journal et résumé envoyés pendant la synchronisation (toutes les 30 s), pas seulement à la fin
   let progT = null;
   const progress = () => { if (start && start.run_id) syncApi("sync_run_progress", { run_id: start.run_id, summary: sum, log: lines }).catch(() => {}); };
@@ -425,7 +440,18 @@ async function syncTick() {
   return syncRun("continu");
 }
 chrome.alarms.create("bc-sync", { periodInMinutes: 5 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === "bc-sync") syncTick().catch(() => {}); });
+// 1.9.9 : garde — si rien n'avance depuis 30 min (ni fiche, ni copie, ni étape) hors attente normale, l'extension redémarre ;
+// la lecture de fond repart d'elle-même au réveil suivant (la synchronisation bloquée est close côté serveur au redémarrage)
+function syncGarde() {
+  if (!syncRunning) return;
+  const sig = JSON.stringify(syncRunning.sum || {}) + "|" + syncRunning.step + "|" + syncRunning.done;
+  if (sig !== syncRunning.sig) { syncRunning.sig = sig; syncRunning.vuAt = Date.now(); return; }
+  if (/attente|nouvel essai|inaccessible/i.test(String(syncRunning.step || ""))) { syncRunning.vuAt = Date.now(); return; }
+  if (Date.now() - (syncRunning.vuAt || Date.now()) > 30 * 60e3) {
+    syncSaveState({ relance: new Date().toISOString() }).finally(() => chrome.runtime.reload());
+  }
+}
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "bc-sync") { syncGarde(); syncTick().catch(() => {}); } });
 chrome.runtime.onStartup.addListener(() => { chrome.alarms.create("bc-sync", { periodInMinutes: 5 }); setTimeout(() => syncTick().catch(() => {}), 60000); });
 
 // opérations demandées par l'application (pont) ou par la page de réglages

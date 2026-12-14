@@ -253,6 +253,8 @@ function StkSyncEnCours({ run, d, onStop, busy }) {
   const cov = (d && d.couverture) || {}, c = (d && d.copie) || {}, av = c.avancement || {};
   const m = run.mode || {};
   const pf = cov.presents ? Math.min(100, Math.round((100 * (cov.mmte || 0)) / cov.presents)) : 0;
+  const pg = cov.presents ? Math.min(100, Math.round((100 * (cov.guce || 0)) / cov.presents)) : 0;
+  const hNow = new Date().getHours(), nuit = hNow >= 22 || hNow < 6;
   const pages = Number(av.pages || 0), pc = pages ? Math.min(100, Math.round((100 * (Number(av.next || 1) - 1)) / pages)) : 0;
   const reste = m.type === "duree" && m.fin ? Math.max(0, Math.round((m.fin - Date.now()) / 60000)) : null;
   const titre = { duree: `reste ${reste != null ? (reste >= 60 ? `${Math.floor(reste / 60)} h ${String(reste % 60).padStart(2, "0")}` : `${reste} min`) : "…"}${m.minutes ? ` sur ${m.minutes >= 60 ? `${Math.floor(m.minutes / 60)} h${m.minutes % 60 ? " " + String(m.minutes % 60).padStart(2, "0") : ""}` : m.minutes + " min"}` : ""}`, tout: "jusqu'à ce que tout soit lu", sansfin: "sans fin, jusqu'à l'arrêt", fenetre: "lecture de fond (plage horaire)" }[m.type] || "";
@@ -270,9 +272,10 @@ function StkSyncEnCours({ run, d, onStop, busy }) {
     </div>}
     <div className="text-xs text-slate-500">Vous pouvez quitter cette page ou fermer l'outil : la synchronisation continue dans l'extension (Chrome doit rester ouvert, le PC allumé). Un message Windows s'affiche à la fin ou à l'arrêt.</div>
     {run.phase && run.phase !== "lecture" && <div className="text-xs text-slate-500">Les fiches et la copie avancent après le CVQ, les registres et le tableau de bord MMTE.</div>}
-    <div className="grid md:grid-cols-2 gap-3">
-      <div><div className="text-xs text-slate-500 mb-1">Fiches MMTE · {Number(cov.mmte || 0).toLocaleString("fr-FR")} / {Number(cov.presents || 0).toLocaleString("fr-FR")} véhicules</div>{bar(pf, "#534AB7")}<div className="text-[11px] text-slate-400 mt-0.5">{run.done} fiche(s) lue(s) depuis le début</div></div>
-      <div><div className="text-xs text-slate-500 mb-1">Copie de la page Châssis · page {Number(av.next || 1).toLocaleString("fr-FR")}{pages ? ` / ${pages.toLocaleString("fr-FR")}` : ""}</div>{bar(av.complete_at && av.v === 2 ? 100 : pc, "#1D9E75")}<div className="text-[11px] text-slate-400 mt-0.5">{Number(c.chassis || 0).toLocaleString("fr-FR")} châssis copiés</div></div>
+    <div className="grid md:grid-cols-3 gap-3">
+      <div><div className="text-xs text-slate-500 mb-1">Notre stock lu dans MMTE · {pf} % ({Number(cov.mmte || 0).toLocaleString("fr-FR")} / {Number(cov.presents || 0).toLocaleString("fr-FR")})</div>{bar(pf, "#534AB7")}<div className="text-[11px] text-slate-400 mt-0.5">{run.done} fiche(s) lue(s) depuis le début</div></div>
+      <div><div className="text-xs text-slate-500 mb-1">Notre stock lu dans le GUCE · {pg} % ({Number(cov.guce || 0).toLocaleString("fr-FR")} / {Number(cov.presents || 0).toLocaleString("fr-FR")})</div>{bar(pg, "#1B4F8C")}<div className="text-[11px] text-slate-400 mt-0.5">notre stock présent d'abord, puis le reste</div></div>
+      <div><div className="text-xs text-slate-500 mb-1">Copie de la page Châssis{!nuit ? " · la nuit (22 h – 6 h)" : ""} · page {Number(av.next || 1).toLocaleString("fr-FR")}{pages ? ` / ${pages.toLocaleString("fr-FR")}` : ""}</div>{bar(av.complete_at && av.v === 2 ? 100 : pc, "#1D9E75")}<div className="text-[11px] text-slate-400 mt-0.5">{Number(c.chassis || 0).toLocaleString("fr-FR")} châssis copiés</div></div>
     </div>
     <div className="flex items-center gap-2"><span className="text-xs text-slate-600 flex-1 truncate">En ce moment : {run.step}</span>
       {run.interrompre === "stop" ? <span className="text-xs font-bold text-rose-700">Arrêt demandé…</span> : <StkBtn small kind="danger" onClick={onStop} disabled={!!busy} data-testid="sync-stop">■ Arrêter</StkBtn>}</div>
