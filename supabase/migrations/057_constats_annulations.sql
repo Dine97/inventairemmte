@@ -1,0 +1,4 @@
+-- 6.50 : stock_mmte_constats — un détail MMTE peut contenir plusieurs phrases « Ce Véhicule a fait l'objet… » : découpage par phrase,
+-- les annulations de constat sont ignorées, le nom du parc s'arrête à la fin de la phrase.
+-- stock_parc_match — rapprochement par mots (« BALLA et Fils SEKANDJI » = « BALLA SEKANDJI », « PARC ASSCOMAR » = « ASSCOMAR »).
+-- (fonctions appliquées en base telles que décrites ; voir la version 6.50 du README)

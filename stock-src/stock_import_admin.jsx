@@ -16,6 +16,7 @@ function StkImport({ preset }) {
   const [busy, setBusy] = useState("");
   const [prog, setProg] = useState(null);
   const [etapes, setEtapes] = useState(null);
+  const [ctrl, setCtrl] = useState(null); // 6.50 : contrôle MMTE / GUCE, noté avec l'import
   const [err, setErr] = useState("");
   const [result, setResult] = useState(null);
   const [editMap, setEditMap] = useState(null);
@@ -115,7 +116,9 @@ function StkImport({ preset }) {
     if (!parsed || !parcOk) return;
     setBusy("Enregistrement de l'import..."); setErr("");
     try {
-      const res = await stkImportEtapes(stkCommitPayload({ parsed, parcName: parc, date, file, comment, forced, synonyms: tpl.synonyms, applied }), setEtapes);
+      const pl = stkCommitPayload({ parsed, parcName: parc, date, file, comment, forced, synonyms: tpl.synonyms, applied });
+      if (ctrl) pl.anomalies = (pl.anomalies || []).concat([{ code: "controle_mmte", niveau: "info", texte: stkCtrlResume(ctrl), items: [] }]);
+      const res = await stkImportEtapes(pl, setEtapes);
       setResult(res); setBusy(""); setEtapes(null); if (typeof stkSpecsKick === "function") stkSpecsKick();
       reloadDash();
     } catch (e) { setBusy(""); setEtapes(null); setErr(stkErrText(e)); }
@@ -199,7 +202,8 @@ function StkImport({ preset }) {
           </div>}
         {tooOld && <StkMsg tone="warn">Ce fichier est <b>antérieur</b> au dernier import du parc (stock du {stkFmt(lastDate)}). Il sera inséré à sa date et tout l'historique du parc sera recalculé automatiquement ; les justificatifs déjà saisis sont conservés. Les chiffres ci-dessus sont indicatifs.</StkMsg>}
         {pv.autres_parcs.length > 0 && <StkMsg tone="warn"><div className="flex flex-wrap gap-2"><span className="flex-1">{pv.autres_parcs.length} véhicule(s) figurent encore dans le stock d'un autre parc : ils seront enregistrés comme <b>entrées par transfert</b>, et leur sortie de l'autre parc sera reconnue comme transfert à son prochain import.</span><button className="text-xs font-bold underline" onClick={() => setShowList({ title: "Présents dans un autre parc", items: pv.autres_parcs.map((x) => `${x.chassis} — ${x.parc}`) })}>Voir</button></div></StkMsg>}
-        <StkDeclaredCheck parsed={parsed} preview={pv} rows={(applied || parsed).rows} />{preview2 && <div className="text-xs text-slate-500">Chiffres recalculés après vos corrections.</div>}
+        <StkDeclaredCheck parsed={parsed} preview={pv} rows={(applied || parsed).rows} />
+        {!pv.is_initial && <StkImportControle parc={parc} entrees={pv.entrees} absents={pv.sorties} onResult={setCtrl} />}{preview2 && <div className="text-xs text-slate-500">Chiffres recalculés après vos corrections.</div>}
         {pending.length > 0 && <StkMsg tone="warn">{pending.length} point(s) à vérifier restent à décider (étape 2) : gardez-les tels quels, corrigez-les ou refusez-les.</StkMsg>}
         {applied && applied.refused && <StkRefusalBox parc={parc} date={date} reason={applied.refused} />}
         <div className="flex flex-wrap gap-2 pt-1">

@@ -756,6 +756,25 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     return res;
   },
 
+  // 6.50 : ce que disent MMTE et le GUCE des entrées et des absents d'un fichier (lecture seule) ; les châssis jamais lus sont mis en lecture
+  async import_controle(p, who) {
+    await can(who, "importer");
+    const norm = (l: any) => (Array.isArray(l) ? l : []).map((c: any) => String(c || "").toUpperCase().replace(/[\s\-\.\/_*]/g, "")).filter((c: string) => c.length >= 6).slice(0, 6000);
+    const r = must(await sb.rpc("stock_import_controle", { p_parc: String(p.parc || ""), p_entrees: norm(p.entrees), p_absents: norm(p.absents) })) as any;
+    const nl = [...((r.entrees && r.entrees.non_lu) || []), ...((r.absents && r.absents.non_lu) || [])];
+    if (nl.length) { try { await sb.rpc("sync_enqueue", { p_chassis: nl.slice(0, 6000), p_reason: "import", p_prio: 4, p_by: "Contrôle à l'import", p_mmte: true, p_guce: false }); } catch (_e) { /* jamais bloquant */ } }
+    return r;
+  },
+  // 6.50 : alertes (rien n'est modifié), gardées 30 min
+  async alertes(p) {
+    const s = await settingsMap();
+    const num = (v: any, d: number) => (Number(v) > 0 ? Number(v) : d);
+    const cfg = { p_seuil: num(s.seuil_alerte, 30), p_duree: num(s.duree_sejour, 365), p_ptu: num(s.delai_ptu, 15), p_transfert: num(s.alerte_transfert, 15), p_ecart: num(s.alerte_ecart_dates, 7) };
+    if (p && p.frais) await cacheVider("alertes:");
+    const r = await cached("alertes:" + JSON.stringify(cfg), 1800, async () => ({ ...(must(await sb.rpc("stock_alertes", cfg)) as any), calcule_le: new Date().toISOString(), regles: cfg }));
+    if (p && p.resume) { const o: Record<string, number> = {}; for (const k of ["depot", "ptu_attente", "sans_reception", "sans_ptu", "ecart_dates"]) o[k] = (r[k] || []).length; return { ...o, calcule_le: r.calcule_le, regles: r.regles }; }
+    return r;
+  },
   // 6.47 : suite d'un import, une étape à la fois (la page affiche l'avancement)
   async import_suite(p, who) {
     await can(who, "importer");

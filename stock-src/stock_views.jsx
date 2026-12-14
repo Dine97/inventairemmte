@@ -60,6 +60,7 @@ function StkApp({ parcsList, isAdmin, section, setSection, userName }) {
   else if (section === "agrements") body = <StkAgrements />;
   else if (section === "ptu") body = <StkPtu />;
   else if (section === "suivis") body = <StkSuivis />;
+  else if (section === "alertes") body = <StkAlertes />;
   else if (section === "technique") body = <StkTechSearch />;
   else if (section === "parcs") body = <StkParcsScreen />;
   else if (section === "synchro") body = <StkSyncScreen />;

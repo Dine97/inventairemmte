@@ -321,12 +321,15 @@ function StkFollowBtn({ vehicleId }) {
 function StkBellBar() {
   const C = React.useContext(StkCtx);
   const S = C.suivis;
-  if (!S || stkCfgExtra(C.settings).hidden.includes("suivis")) return null;
-  const n = S.unread;
-  return <div className="flex justify-end -mb-2 no-print">
+  const sansSuivis = !S || stkCfgExtra(C.settings).hidden.includes("suivis"), sansAlertes = stkCfgExtra(C.settings).hidden.includes("alertes");
+  if (sansSuivis && sansAlertes) return null;
+  const n = S ? S.unread : 0;
+  return <div className="flex justify-end gap-2 -mb-2 no-print">
+    {!sansAlertes && <StkAlertesChip />}
+    {!sansSuivis && 
     <button onClick={() => C.go("suivis")} data-testid="bell" className={`inline-flex items-center gap-2 rounded-full border-2 px-3 py-1.5 text-xs font-bold ${n ? "border-amber-300 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-500"}`} title="Mes suivis">
       <StkBellIc size={15} /> Mes suivis {n > 0 && <span className="font-plex-mono rounded-full bg-amber-500 text-white px-1.5">{n}</span>}
-    </button>
+    </button>}
   </div>;
 }
 function StkSuivis() {
@@ -426,6 +429,7 @@ function StkAdminParams() {
   const lines = (a) => (a || []).join("\n");
   const init = {
     duree_sejour: S.duree_sejour || 365, seuil_alerte: S.seuil_alerte || 30, fenetre_transfert: S.fenetre_transfert || 14, seuil_agrement: X.agr, delai_ptu: X.ptuDelai,
+    alerte_transfert: S.alerte_transfert || 15, alerte_ecart_dates: S.alerte_ecart_dates || 7,
     source_depot: S.source_depot === "mmte" ? "mmte" : "parc", afficher_transfert: S.afficher_transfert !== false,
     types_sortie: lines(C.cfg.types), zones: lines(X.zones), types_rapport: lines(X.typesRapport),
     modules_masques: X.hidden, droits: { ...X.droits }, identite_visible: X.identiteAdmin ? "admin" : "tous",
@@ -441,7 +445,7 @@ function StkAdminParams() {
     setBusy(true); setMsg("");
     const out = {
       duree_sejour: Number(f.duree_sejour) || 365, seuil_alerte: Number(f.seuil_alerte) || 30, fenetre_transfert: Number(f.fenetre_transfert) || 14,
-      seuil_agrement: Number(f.seuil_agrement) || 30, delai_ptu: Number(f.delai_ptu) || 15, source_depot: f.source_depot, afficher_transfert: !!f.afficher_transfert,
+      seuil_agrement: Number(f.seuil_agrement) || 30, delai_ptu: Number(f.delai_ptu) || 15, alerte_transfert: Number(f.alerte_transfert) || 15, alerte_ecart_dates: Number(f.alerte_ecart_dates) || 7, source_depot: f.source_depot, afficher_transfert: !!f.afficher_transfert,
       types_sortie: toList(f.types_sortie), zones: toList(f.zones), types_rapport: toList(f.types_rapport), modules_masques: f.modules_masques, droits: f.droits,
       identite_visible: f.identite_visible, texte_relance_1: f.texte_relance_1, texte_relance_2: f.texte_relance_2, signature_mail: f.signature_mail
     };
@@ -466,7 +470,9 @@ function StkAdminParams() {
         <Num k="seuil_alerte" label="Alerte « Bientôt en dépôt » (jours)" />
         <Num k="fenetre_transfert" label="Reconnaissance automatique des transferts (jours)" hint="Sortie d'un parc puis entrée dans un autre dans ce délai = transfert" />
         <Num k="seuil_agrement" label="Alerte d'échéance des cautions bancaires (jours)" hint="Avertissement avant l'expiration de la caution d'un parc" />
-        <Num k="delai_ptu" label="Alerte véhicule resté au PTU (jours)" hint="Au-delà, le véhicule est signalé dans l'écran des PTU" />
+        <Num k="delai_ptu" label="Alerte véhicule resté au PTU (jours)" hint="Au-delà, le véhicule est signalé dans l'écran des PTU et dans les Alertes (attente de transfert)" />
+        <Num k="alerte_transfert" label="Alerte enlevé d'un parc sans réception ailleurs (jours)" hint="Constat d'enlèvement MMTE sans réception par un autre parc ni déclaration" />
+        <Num k="alerte_ecart_dates" label="Alerte écart date du parc / date MMTE (jours)" />
       </div>
       <StkField label="Date de dépôt utilisée" hint="La date MMTE est connue après un « Contrôle avec MMTE ». Sans elle, la date calculée reste utilisée."><select value={f.source_depot} onChange={set("source_depot")} className={stkInput}><option value="parc">Calculée : date d'arrivée du fichier du parc + durée de séjour</option><option value="mmte">Date de dépôt MMTE quand elle est connue (sinon calculée)</option></select></StkField>
       <label className="flex items-center gap-3 text-sm font-semibold text-slate-700"><input type="checkbox" checked={f.afficher_transfert} onChange={set("afficher_transfert")} /> Afficher la date de transfert dans les listes, fiches et exports</label>
