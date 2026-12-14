@@ -443,7 +443,7 @@ function StkAgrAlert() {
 const STK_DEVENIR = {
   au_ptu: { label: "Au PTU", tone: "bg-amber-50 text-amber-900 border-amber-300" },
   attente: { label: "En attente de transfert", tone: "bg-[#EEEDFE] text-[#3C3489] border-[#AFA9EC]" },
-  enleve_ptu: { label: "Enlevé du PTU", tone: "bg-sky-50 text-sky-800 border-sky-200" },
+  enleve_ptu: { label: "Enlevé du PTU · réception attendue", tone: "bg-sky-50 text-sky-800 border-sky-200" },
   en_parc: { label: "Parti en parc", tone: "bg-emerald-50 text-emerald-800 border-emerald-200" },
   enleve: { label: "Enlèvement direct du PTU", tone: "bg-slate-100 text-slate-700 border-slate-300" },
   inconnu: { label: "À vérifier", tone: "bg-slate-100 text-slate-600 border-slate-300" }
@@ -456,7 +456,12 @@ function stkDevenirDetail(r) {
 function stkDevenirDetail0(r) {
   if (r.devenir === "attente") return `demande validée le ${stkFmt(r.demande_at) || "?"} · toujours au PTU`;
   if (r.devenir === "au_ptu") return `au PTU depuis le ${stkFmt(r.entree_ptu)}`;
-  if (r.devenir === "enleve_ptu") return `${r.source === "GUCE" ? "sorti du port" : "constat d'enlèvement"} le ${stkFmt(r.enleve_at || r.sortie_ptu)} · réception au parc pas encore constatée`;
+  if (r.devenir === "enleve_ptu") {
+    const d = r.enleve_at || r.sortie_ptu, j = d ? Math.max(0, stkDiff(d, stkToday())) : null;
+    const quoi = `${r.source === "GUCE" ? "sorti du port" : "constat d'enlèvement"} le ${stkFmt(d)}`;
+    if (r.destination) return `${quoi} · réception attendue au ${r.destination}${j != null ? ` depuis ${j} j` : ""}${r.demande_num ? ` (demande ${r.demande_num})` : ""}`;
+    return r.demande_at ? `${quoi} · réception au parc pas encore constatée${j != null ? ` depuis ${j} j` : ""}` : `${quoi} · sans demande de transfert : enlèvement direct, à vérifier`;
+  }
   if (r.devenir === "en_parc") return [r.parc && `reçu au ${r.parc}`, r.recu_at ? `le ${stkFmt(r.recu_at)}` : r.sortie_ptu && `le ${stkFmt(r.sortie_ptu)}`].filter(Boolean).join(" ");
   if (r.devenir === "enleve") return r.sortie_ptu ? `le ${stkFmt(r.sortie_ptu)}` : "";
   return "";

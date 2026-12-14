@@ -771,8 +771,11 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     const num = (v: any, d: number) => (Number(v) > 0 ? Number(v) : d);
     const cfg = { p_seuil: num(s.seuil_alerte, 30), p_duree: num(s.duree_sejour, 365), p_ptu: num(s.delai_ptu, 15), p_transfert: num(s.alerte_transfert, 15), p_ecart: num(s.alerte_ecart_dates, 7) };
     if (p && p.frais) await cacheVider("alertes:");
-    const r = await cached("alertes:" + JSON.stringify(cfg), 1800, async () => ({ ...(must(await sb.rpc("stock_alertes", cfg)) as any), calcule_le: new Date().toISOString(), regles: cfg }));
-    if (p && p.resume) { const o: Record<string, number> = {}; for (const k of ["depot", "ptu_attente", "sortis_parc", "sans_ptu", "ecart_dates"]) o[k] = (r[k] || []).filter((x: any) => k !== "sortis_parc" || x.alerte).length; return { ...o, calcule_le: r.calcule_le, regles: r.regles }; }
+    const r0 = await cached("alertes:" + JSON.stringify(cfg), 1800, async () => ({ ...(must(await sb.rpc("stock_alertes", cfg)) as any), calcule_le: new Date().toISOString(), regles: cfg }));
+    // 6.53 : réceptions attendues — alerte au-delà du délai réglé (2 j par défaut)
+    const dRec = num(s.alerte_reception, 2);
+    const r = { ...r0, regles: { ...r0.regles, p_reception: dRec }, reception_attendue: (r0.reception_attendue || []).map((x: any) => ({ ...x, alerte: Number(x.jours) >= dRec })) };
+    if (p && p.resume) { const o: Record<string, number> = {}; for (const k of ["depot", "ptu_attente", "sortis_parc", "reception_attendue", "sans_ptu", "ecart_dates"]) o[k] = (r[k] || []).filter((x: any) => (k !== "sortis_parc" && k !== "reception_attendue") || x.alerte).length; return { ...o, calcule_le: r.calcule_le, regles: r.regles }; }
     return r;
   },
   // 6.47 : suite d'un import, une étape à la fois (la page affiche l'avancement)
