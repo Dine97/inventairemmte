@@ -100,6 +100,6 @@ function StkAlertesChip() {
   const [n, setN] = useState(null);
   useEffect(() => { let v = true; stkCall("alertes", { resume: true }, false, 120e3).then((x) => v && setN(["ptu_attente", "sans_reception", "sans_ptu"].reduce((a, k) => a + (x[k] || 0), 0) + (x.depot || 0))).catch(() => {}); return () => { v = false; }; }, []);
   return <button onClick={() => C.go("alertes")} data-testid="alertes-chip" className={`inline-flex items-center gap-2 rounded-full border-2 px-3 py-1.5 text-xs font-bold ${n ? "border-rose-300 bg-rose-50 text-rose-800" : "border-slate-200 bg-white text-slate-600"}`}>
-    <StkIc.Alert size={15} /> Alertes {n > 0 && <span className="font-plex-mono rounded-full bg-rose-600 text-white px-1.5">{n >= 3000 ? "3 000+" : n}</span>}
+    <AlertTriangle size={15} /> Alertes {n > 0 && <span className="font-plex-mono rounded-full bg-rose-600 text-white px-1.5">{n >= 3000 ? "3 000+" : n}</span>}
   </button>;
 }
