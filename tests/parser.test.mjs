@@ -113,3 +113,18 @@ test("en-tête répété sans titre (pages) : pas de découpage", () => {
   const p = stkParseWorkbook(book({ Stock: [HB, ligne(VIN[0]), ligne(VIN[1]), [], HB, ligne(VIN[2])] }));
   assert.deepEqual(p.sheets.map((s) => [s.name, s.role, s.rows.length]), [["Stock", "stock", 3]]);
 });
+test("feuille unique : un seul en-tête en haut, titres intercalés (stock / entrées / sorties)", () => {
+  const p = stkParseWorkbook(book({ Sheet1: [
+    [], HB, ["STOCK VEHICULES EXISTANT AU 13/12/2026: 2"], ligne(VIN[0]), ligne(VIN[1]),
+    ["ENTREES VEHICULES DU 07/12/2026 AU 13/12/2026: 1"], ligne(VIN[1]),
+    ["SORTIES VEHICULES 07/12/2026 AU 13/12/2026: 2"], ligne(VIN[2]), ligne(VIN[3])
+  ] }));
+  assert.deepEqual(p.sheets.map((s) => [s.name, s.role, s.rows.length, s.declared.total]),
+    [["Sheet1 · Stock", "stock", 2, 2], ["Sheet1 · Entrées", "entrees", 1, 1], ["Sheet1 · Sorties", "sorties", 2, 2]]);
+  assert.equal(p.sheets[1].rows[0].line, 7);
+  assert.deepEqual(p.declSorties, [VIN[2], VIN[3]]);
+});
+test("stock seul avec ligne de résumé en bas : pas de découpage", () => {
+  const p = stkParseWorkbook(book({ Stock: [HB, ligne(VIN[0]), ligne(VIN[1]), [], ["STOCK FINAL : 2"]] }));
+  assert.deepEqual(p.sheets.map((s) => [s.name, s.role, s.rows.length]), [["Stock", "stock", 2]]);
+});
