@@ -205,7 +205,7 @@ function StkTable({ columns, rows, onRow, selectable, selected, setSelected, emp
           {selectable && <th className="py-2 px-3 w-8"><input type="checkbox" checked={allSel} onChange={toggleAll} aria-label="Tout sélectionner" /></th>}
           {columns.map((c) => <th key={c.key} className={`py-2 px-3 font-bold whitespace-nowrap ${c.sortable === false ? "" : "cursor-pointer hover:text-[#1B4F8C]"} ${c.th || ""}`} onClick={() => c.sortable !== false && setSort((s) => s && s.key === c.key ? { key: c.key, dir: -s.dir } : { key: c.key, dir: 1 })}>{c.label}{sort && sort.key === c.key ? (sort.dir > 0 ? " ▲" : " ▼") : ""}</th>)}
         </tr></thead>
-        <tbody>{shown.map((r) => <tr key={key(r)} className={`border-b border-slate-100 ${onRow ? "cursor-pointer hover:bg-[#EAF1FA]" : ""}`} onClick={() => onRow && onRow(r)}>
+        <tbody>{shown.map((r) => <tr key={key(r)} className={`border-b border-slate-100 ${r.absent_fichier_du && !r.exit_date ? "bg-slate-100/80 opacity-60" : ""} ${onRow ? "cursor-pointer hover:bg-[#EAF1FA]" : ""}`} title={r.absent_fichier_du && !r.exit_date ? "Absent du fichier du parc, toujours présent d'après MMTE" : undefined} onClick={() => onRow && onRow(r)}>
           {selectable && <td className="py-2 px-3" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={selected.has(key(r))} onChange={() => toggle(r)} aria-label="Sélectionner" /></td>}
           {columns.map((c) => <td key={c.key} className={`py-2 px-3 align-top ${c.td || ""}`}>{c.render ? c.render(r) : r[c.key]}</td>)}
         </tr>)}</tbody>
@@ -215,11 +215,24 @@ function StkTable({ columns, rows, onRow, selectable, selected, setSelected, emp
     <div className="text-xs text-slate-400 pt-2 text-right">{rows.length.toLocaleString("fr-FR")} ligne(s){selectable && selected.size ? ` · ${selected.size} sélectionnée(s)` : ""}</div>
   </div>;
 }
+// 6.54 : mentions d'après MMTE sur un séjour en cours (réception non faite, absent du fichier du parc)
+function stkMentionsTxt(r) {
+  if (!r || r.exit_date) return "";
+  return [r.reception_attendue_depuis && `Constat de réception non fait depuis le ${stkFmt(r.reception_attendue_depuis)}`,
+    r.absent_fichier_du && `Absent du fichier du parc du ${stkFmt(r.absent_fichier_du)}${r.absent_fichier_n >= 2 ? ` (${r.absent_fichier_n} fichiers de suite, à investiguer)` : ""}`].filter(Boolean).join(" · ");
+}
+function StkMentionsMmte({ r }) {
+  if (!r || r.exit_date || (!r.reception_attendue_depuis && !r.absent_fichier_du)) return null;
+  return <span className="block mt-0.5 space-y-0.5">
+    {r.reception_attendue_depuis && <span className="block text-[11px] font-bold text-amber-800 whitespace-nowrap">Constat de réception non fait depuis le {stkFmt(r.reception_attendue_depuis)}</span>}
+    {r.absent_fichier_du && <span className={`block text-[11px] font-bold whitespace-nowrap ${r.absent_fichier_n >= 2 ? "text-rose-700" : "text-slate-600"}`}>Absent du fichier du parc du {stkFmt(r.absent_fichier_du)}{r.absent_fichier_n >= 2 ? ` · ${r.absent_fichier_n} fichiers de suite, à investiguer` : ""}</span>}
+  </span>;
+}
 // Colonnes standard pour une liste de véhicules (séjours)
 function stkCols(cfg, ref, opts) {
   opts = opts || {};
   const cols = [
-    { key: "chassis", label: "Châssis", render: (r) => <span className="font-plex-mono font-bold text-[#0B1F38] whitespace-nowrap">{r.chassis}</span> },
+    { key: "chassis", label: "Châssis", render: (r) => <span><span className="font-plex-mono font-bold text-[#0B1F38] whitespace-nowrap">{r.chassis}</span><StkMentionsMmte r={r} /></span> },
     { key: "veh", label: "Véhicule", sort: (r) => stkVeh(r), render: (r) => <span className="text-slate-700">{stkVeh(r) || "—"}</span> },
     { key: "navire", label: "Navire", render: (r) => <span className="text-slate-600">{r.navire || "—"}</span> }
   ];

@@ -462,6 +462,7 @@ function stkDevenirDetail0(r) {
     if (r.destination) return `${quoi} · réception attendue au ${r.destination}${j != null ? ` depuis ${j} j` : ""}${r.demande_num ? ` (demande ${r.demande_num})` : ""}`;
     return r.demande_at ? `${quoi} · réception au parc pas encore constatée${j != null ? ` depuis ${j} j` : ""}` : `${quoi} · sans demande de transfert : enlèvement direct, à vérifier`;
   }
+  if (r.devenir === "en_parc" && !r.recu_at && r.destination && r.enleve_at && r.source === "MMTE") return `au ${r.parc || r.destination} depuis le ${stkFmt(r.enleve_at)} · constat de réception non fait${r.demande_num ? ` (demande ${r.demande_num})` : ""}`;
   if (r.devenir === "en_parc") return [r.parc && `reçu au ${r.parc}`, r.recu_at ? `le ${stkFmt(r.recu_at)}` : r.sortie_ptu && `le ${stkFmt(r.sortie_ptu)}`].filter(Boolean).join(" ");
   if (r.devenir === "enleve") return r.sortie_ptu ? `le ${stkFmt(r.sortie_ptu)}` : "";
   return "";

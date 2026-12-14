@@ -145,7 +145,7 @@ function fileType(name: unknown) {
 function pick(o: any, keys: string[]) { const r: any = {}; for (const k of keys) if (o && k in o) r[k] = o[k] === "" ? null : o[k]; return r; }
 const today = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10); // heure du Bénin
 
-const LIST_COLS = "stay_id,vehicle_id,parc_id,parc,entry_import_id,entry_date,entry_kind,from_parc,exit_import_id,exit_date,exit_kind,to_parc,justif_type,justif_numero,justif_date,justif_bureau,justif_status,justif_files,justif_by,valide_by,entry_from_file,chassis,chassis_raw,marque,modele,annee,navire,manifeste,bl,date_arrivee,date_transfert,importateur,mmte_depot_date,entry_move_id,exit_move_id,date_arrivee_src,date_arrivee_parc";
+const LIST_COLS = "stay_id,vehicle_id,parc_id,parc,entry_import_id,entry_date,entry_kind,from_parc,exit_import_id,exit_date,exit_kind,to_parc,justif_type,justif_numero,justif_date,justif_bureau,justif_status,justif_files,justif_by,valide_by,entry_from_file,chassis,chassis_raw,marque,modele,annee,navire,manifeste,bl,date_arrivee,date_transfert,importateur,mmte_depot_date,entry_move_id,exit_move_id,date_arrivee_src,date_arrivee_parc,reception_attendue_depuis,absent_fichier_du,absent_fichier_n";
 const VEH_FIELDS = ["locked_fields", "chassis_raw", "marque", "modele", "annee", "navire", "manifeste", "bl", "date_arrivee", "date_transfert", "importateur", "notes", "data"];
 const STAY_FIELDS = ["parc_id", "entry_date", "entry_kind", "from_parc_id", "exit_date", "exit_kind", "to_parc_id", "justif_type", "justif_numero", "justif_date", "justif_bureau", "justif_note", "justif_status"];
 const JUSTIF_FIELDS = ["justif_type", "justif_numero", "justif_date", "justif_bureau", "justif_note"];
@@ -169,7 +169,13 @@ async function dashboard(ref?: string) {
 }
 async function dashboardCalc(ref?: string) {
   const s = await settingsMap();
-  return must(await sb.rpc("stock_dashboard", { p_ref: ref || today(), p_duree: Number(s.duree_sejour) || 365, p_seuil: Number(s.seuil_alerte) || 30, p_mmte: s.source_depot === "mmte" }));
+  const [rows, fl] = await Promise.all([
+    sb.rpc("stock_dashboard", { p_ref: ref || today(), p_duree: Number(s.duree_sejour) || 365, p_seuil: Number(s.seuil_alerte) || 30, p_mmte: s.source_depot === "mmte" }),
+    sb.rpc("stock_dash_flags"),
+  ]);
+  // 6.54 : dont réception non faite (placés d'après MMTE) et grisés (absents du fichier du parc, toujours présents d'après MMTE)
+  const f: Record<string, any> = {}; for (const x of ((fl as any).data || [])) f[x.parc_id] = x;
+  return (must(rows) as any[]).map((r: any) => ({ ...r, reception_non_faite: Number((f[r.parc_id] || {}).reception_non_faite || 0), grises: Number((f[r.parc_id] || {}).grises || 0), grises_2: Number((f[r.parc_id] || {}).grises_2 || 0) }));
 }
 
 
@@ -775,7 +781,7 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     // 6.53 : réceptions attendues — alerte au-delà du délai réglé (2 j par défaut)
     const dRec = num(s.alerte_reception, 2);
     const r = { ...r0, regles: { ...r0.regles, p_reception: dRec }, reception_attendue: (r0.reception_attendue || []).map((x: any) => ({ ...x, alerte: Number(x.jours) >= dRec })) };
-    if (p && p.resume) { const o: Record<string, number> = {}; for (const k of ["depot", "ptu_attente", "sortis_parc", "reception_attendue", "sans_ptu", "ecart_dates"]) o[k] = (r[k] || []).filter((x: any) => (k !== "sortis_parc" && k !== "reception_attendue") || x.alerte).length; return { ...o, calcule_le: r.calcule_le, regles: r.regles }; }
+    if (p && p.resume) { const o: Record<string, number> = {}; for (const k of ["depot", "ptu_attente", "sortis_parc", "reception_attendue", "absents_fichier", "sans_ptu", "ecart_dates"]) o[k] = (r[k] || []).filter((x: any) => (k !== "sortis_parc" && k !== "reception_attendue") || x.alerte).length; return { ...o, calcule_le: r.calcule_le, regles: r.regles }; }
     return r;
   },
   // 6.47 : suite d'un import, une étape à la fois (la page affiche l'avancement)

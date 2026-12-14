@@ -186,6 +186,8 @@ function StkParcCard({ r, openParc, fmt }) {
       {r.etat === "orange" && <StkBadge tone="bg-amber-50 text-amber-900 border-amber-300">Fichier de la semaine non reçu</StkBadge>}
       {(r.cau.code === "bientot" || r.cau.code === "expire") && <StkBadge tone="bg-[#EAF1FA] text-[#123A66] border-[#C9DBEF]">Caution : {r.cau.text.toLowerCase()}</StkBadge>}
       {r.type === "divers" && <StkDiversBadge />}
+      {+r.reception_non_faite > 0 && <StkBadge tone="bg-amber-50 text-amber-900 border-amber-300">dont {fmt(+r.reception_non_faite)} réception(s) non faite(s)</StkBadge>}
+      {+r.grises > 0 && <StkBadge tone={+r.grises_2 > 0 ? "bg-rose-50 text-rose-800 border-rose-200" : "bg-slate-100 text-slate-600 border-slate-300"}>dont {fmt(+r.grises)} grisé(s) · absents du fichier</StkBadge>}
     </div>
     <StkParcMmteLine r={r} fmt={fmt} onOpen={() => openParc(r.parc_id, "registre")} />
     <div className="grid grid-cols-3 gap-2 mt-2.5 pt-2 border-t border-dashed border-[#E1EAF4] text-[11px] text-slate-500">

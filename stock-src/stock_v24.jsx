@@ -55,6 +55,7 @@ const STK_ALERTES = [
   ["depot", "Passent en dépôt bientôt", (r) => `dans les ${r.p_seuil} jours`, "amber"],
   ["ptu_attente", "En attente de transfert au PTU depuis trop longtemps", (r) => `demande validée depuis ${r.p_ptu} jours ou plus`, "violet"],
   ["reception_attendue", "Réceptions non faites par les parcs", (r) => `enlevé du PTU avec demande de transfert, sans constat de réception après ${r.p_reception || 2} jours`, "amber"],
+  ["absents_fichier", "Absents du fichier du parc, présents d'après MMTE", () => "grisés dans les listes ; en rouge à partir de 2 fichiers de suite", "slate"],
   ["sortis_parc", "Sortis d'un parc", (r) => `constat d'enlèvement exploitant ; alerte sans déclaration après ${r.p_transfert} jours`, "rose"],
   ["sans_ptu", "Entrés au parc sans passage par un PTU", () => "relevés aux imports des 4 derniers mois", "sky"],
   ["ecart_dates", "Écart entre la date du parc et la date MMTE", (r) => `${r.p_ecart} jours ou plus`, "slate"],
@@ -74,6 +75,9 @@ const STK_ALERTES_COLS = {
     ["Demande", (x) => (x.demande_num ? `${x.demande_num} du ${stkFmt(x.demande_le)}` : "")],
     ["Preuve d'arrivée", (x) => [x.preuve_fichier && `fichier du parc ${x.preuve_fichier}`, x.preuve_registre && `registre MMTE ${x.preuve_registre}`].filter(Boolean).join(" · ") || "—"],
     ["Lu le (MMTE)", (x) => (x.mmte_at ? stkFmtTs(x.mmte_at) : "—")]],
+  absents_fichier: [["Parc", "parc"], ["Absent du fichier du", (x) => stkFmt(x.absent_du)], ["Fichiers de suite", (x) => (x.n >= 2 ? `${x.n} · à investiguer` : String(x.n || 1))],
+    ["Réception", (x) => (x.reception_attendue_depuis ? `non faite depuis le ${stkFmt(x.reception_attendue_depuis)}` : "faite")],
+    ["Dernière étape MMTE", (x) => (x.mmte ? `${String(x.mmte.etape || "").toLowerCase()} · ${stkFmt(x.mmte.date)}` : "—")], ["Lu le (MMTE)", (x) => (x.mmte_at ? stkFmtTs(x.mmte_at) : "—")]],
   sans_ptu: [["Parc", "parc"], ["Import du", (x) => stkFmt(x.import_du)]],
   ecart_dates: [["Parc", "parc"], ["Date du parc", (x) => stkFmt(x.date_parc)], ["Date MMTE", (x) => stkFmt(x.date_mmte)], ["Écart (j)", "ecart"]],
 };
@@ -95,7 +99,7 @@ function StkAlertes() {
     <StkPageHead title="Alertes" sub="Rien n'est modifié : ces listes signalent ce qu'il faut vérifier. Elles se vident d'elles-mêmes quand la situation est réglée." right={<StkBtn small onClick={() => load(true)} disabled={busy}><RefreshCw size={14} /> {busy ? "Calcul…" : "Recalculer"}</StkBtn>} />
     {err && <StkMsg tone="err">{err}</StkMsg>}
     {!r ? <StkLoading /> : <>
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3" data-testid="alertes-tuiles">{STK_ALERTES.map(([k, l, sub, tone]) => { const n = (r[k] || []).filter((x) => !avecFlag(k) || x.alerte).length; return <button key={k} type="button" onClick={() => { setCat(k); setQ(""); }} className={`text-left rounded-2xl border-2 px-4 py-3 bg-white ${cat === k ? "border-[#123A66]" : "border-slate-200"}`}>
+      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3" data-testid="alertes-tuiles">{STK_ALERTES.map(([k, l, sub, tone]) => { const n = (r[k] || []).filter((x) => !avecFlag(k) || x.alerte).length; return <button key={k} type="button" onClick={() => { setCat(k); setQ(""); }} className={`text-left rounded-2xl border-2 px-4 py-3 bg-white ${cat === k ? "border-[#123A66]" : "border-slate-200"}`}>
         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{l}</div>
         <div className={`text-2xl font-extrabold font-plex-mono mt-1 ${n ? (tone === "rose" ? "text-rose-700" : tone === "amber" ? "text-amber-700" : tone === "violet" ? "text-[#3C3489]" : tone === "sky" ? "text-sky-700" : "text-slate-700") : "text-slate-300"}`}>{n >= 3000 ? "3 000+" : n}</div>
         <div className="text-[11px] text-slate-500 mt-0.5">{sub(regles)}</div></button>; })}</div>
@@ -120,7 +124,7 @@ function StkAlertes() {
 function StkAlertesChip() {
   const C = React.useContext(StkCtx);
   const [n, setN] = useState(null);
-  useEffect(() => { let v = true; stkCall("alertes", { resume: true }, false, 120e3).then((x) => v && setN(["ptu_attente", "reception_attendue", "sortis_parc", "sans_ptu"].reduce((a, k) => a + (x[k] || 0), 0) + (x.depot || 0))).catch(() => {}); return () => { v = false; }; }, []);
+  useEffect(() => { let v = true; stkCall("alertes", { resume: true }, false, 120e3).then((x) => v && setN(["ptu_attente", "reception_attendue", "absents_fichier", "sortis_parc", "sans_ptu"].reduce((a, k) => a + (x[k] || 0), 0) + (x.depot || 0))).catch(() => {}); return () => { v = false; }; }, []);
   return <button onClick={() => C.go("alertes")} data-testid="alertes-chip" className={`inline-flex items-center gap-2 rounded-full border-2 px-3 py-1.5 text-xs font-bold ${n ? "border-rose-300 bg-rose-50 text-rose-800" : "border-slate-200 bg-white text-slate-600"}`}>
     <AlertTriangle size={15} /> Alertes {n > 0 && <span className="font-plex-mono rounded-full bg-rose-600 text-white px-1.5">{n >= 3000 ? "3 000+" : n}</span>}
   </button>;
@@ -177,7 +181,7 @@ function stkEtatConnu({ mmte, guce, mmte_at, guce_at, destination, parcFichier }
 function StkDernierEtat({ d }) {
   const v = d.vehicle || {}, f = d.fiche || {};
   const st = (d.stays || []).find((s) => !s.exit_date);
-  const e = stkEtatConnu({ mmte: f.mmte, guce: f.guce, mmte_at: f.mmte_at, guce_at: f.guce_at, destination: ((v.data || {}).cvq || {}).destination, parcFichier: st ? `au parc ${st.parc} depuis le ${stkFmt(st.entry_date)}` : v.hors_stock ? "absent de nos stocks" : "sorti du dernier parc" });
+  const e = stkEtatConnu({ mmte: f.mmte, guce: f.guce, mmte_at: f.mmte_at, guce_at: f.guce_at, destination: ((v.data || {}).cvq || {}).destination, parcFichier: st ? `au parc ${st.parc} depuis le ${stkFmt(st.entry_date)}${stkMentionsTxt(st) ? " · " + stkMentionsTxt(st) : ""}` : v.hors_stock ? "absent de nos stocks" : "sorti du dernier parc" });
   const box = (t, main, sub) => <div className="rounded-xl border border-slate-200 bg-white px-3 py-2"><div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{t}</div><div className="text-sm font-semibold text-[#0B1F38]">{main}</div>{sub && <div className="text-[11.5px] text-slate-500">{sub}</div>}</div>;
   return <div className="rounded-2xl border border-[#CBD8E8] bg-[#F7FAFD] p-3 space-y-2" data-testid="dernier-etat">
     <div className="font-bold text-[#0B1F38]">Dernier état connu</div>
@@ -187,6 +191,7 @@ function StkDernierEtat({ d }) {
       {box("Déclaration", e.decl ? `${e.decl.numero} · ${e.decl.regime}` : e.luM ? "Non disponible dans MMTE" : "Non lu dans MMTE", e.decl ? `du ${stkFmt(e.decl.date)}${e.decl.par ? " · " + e.decl.par : ""}` : e.luM ? "consommation / transit inconnu" : "")}
     </div>
     <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900"><b>Conclusion :</b> {e.conclusion} <span className="text-[11.5px] text-amber-800/80">({e.source})</span></div>
+    {st && (st.reception_attendue_depuis || st.absent_fichier_du) && <div className="text-[12.5px] text-slate-700" data-testid="etat-stock"><b>Nos stocks :</b> au parc {st.parc} depuis le {stkFmt(st.entry_date)} · <span className={st.absent_fichier_n >= 2 ? "text-rose-700 font-semibold" : "text-amber-800 font-semibold"}>{stkMentionsTxt(st)}</span></div>}
     {e.destination && <div className="text-[11.5px] text-slate-500">Destination indiquée au manifeste (information seulement) : {e.destination}</div>}
   </div>;
 }

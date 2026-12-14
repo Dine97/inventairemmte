@@ -152,7 +152,7 @@ function StkDashboard({ lastImports }) {
     {expAt && <StkExtractionModal onClose={() => setExpAt(false)} />}
     <StkCard className="p-4"><StkQuickSearch big /></StkCard>
     <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-      <StkKpi label="Stock total" value={tot.presents} sub={`${withImport.length} parc(s) importé(s)`} />
+      <StkKpi label="Stock total" value={tot.presents} sub={`${withImport.length} parc(s) importé(s)${dash.reduce((a, d) => a + (+d.reception_non_faite || 0), 0) ? ` · dont ${dash.reduce((a, d) => a + (+d.reception_non_faite || 0), 0)} réception non faite` : ""}${dash.reduce((a, d) => a + (+d.grises || 0), 0) ? ` · ${dash.reduce((a, d) => a + (+d.grises || 0), 0)} grisé(s)` : ""}`} />
       <StkKpi label="En délai légal" value={tot.disponibles} tone="green" />
       <StkKpi label="Bientôt en dépôt" value={tot.bientot} tone="amber" sub={`moins de ${cfg.seuil} j`} />
       <StkKpi label="En dépôt" value={tot.depot} tone="rose" sub={tot.sans ? `${tot.sans} sans date` : ""} />
@@ -222,12 +222,15 @@ function StkParc({ parcId, initialTab }) {
   if (!atDate && !isPtu) tabs.push({ key: "registre", label: "Registre MMTE" });
   if (!atDate) tabs.push({ key: "identite", label: "Identité" });
   if (!atDate) tabs.push({ key: "periode", label: "Entrées / sorties" }, { key: "semaines", label: "Par semaine" }, { key: "transferts", label: "Transferts" }, { key: "evolution", label: "Évolution" }, { key: "inventaire", label: "Contrôle inventaire" }, { key: "imports", label: "Imports" });
-  const list = tab === "tous" ? rows : groups[tab] || [];
+  const [sansGris, setSansGris] = useState(false);
+  const nGris = rows.filter((r) => r.absent_fichier_du && !r.exit_date).length, nRec = rows.filter((r) => r.reception_attendue_depuis && !r.exit_date).length;
+  const list0 = tab === "tous" ? rows : groups[tab] || [];
+  const list = sansGris ? list0.filter((r) => !(r.absent_fichier_du && !r.exit_date)) : list0;
   const filtered = stkFilterRows(list, q);
   const title = tab === "tous" ? "Stock" : (tabs.find((t) => t.key === tab) || {}).label;
   const meta = [`Parc : ${info.parc}`, atDate ? `Stock au ${stkFmt(atDate.date)} (dernier import utilisé : ${atDate.lastImport ? stkFmt(atDate.lastImport.stock_date) : "aucun"})` : `Situation au ${stkFmt(today)} — dernier import : ${data && data.lastImport ? stkFmt(data.lastImport.stock_date) : "aucun"}`];
   const exp = (kind) => {
-    const cols = stkExportCols(cfg, ref).concat([{ h: "Entrée au parc", x: (r) => stkFmt(r.entry_date), w: 12 }]);
+    const cols = stkExportCols(cfg, ref).concat([{ h: "Entrée au parc", x: (r) => stkFmt(r.entry_date), w: 12 }, { h: "À confirmer (d'après MMTE)", x: stkMentionsTxt, w: 40 }]);
     const name = `Stock_${info.parc}_${title}_${ref}`;
     if (kind === "x") stkExportXlsx(name, `${title} — ${info.parc}`, meta, cols, filtered);
     else stkPrintPdf(`${title} — ${info.parc}`, meta, cols.filter((c) => !["Manifeste / ATP", "N° BL", "Jours restants"].includes(c.h)), filtered);
@@ -254,8 +257,10 @@ function StkParc({ parcId, initialTab }) {
       <StkCard className="p-4 md:p-5">
         <div className="flex flex-wrap gap-2 items-center mb-3">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer : châssis, marque, navire..." className={`${stkInput} flex-1 min-w-[200px]`} />
+          {nGris > 0 && <label className="text-xs flex items-center gap-1.5 text-slate-600" data-testid="masquer-grises"><input type="checkbox" checked={sansGris} onChange={(e) => setSansGris(e.target.checked)} /> Masquer les véhicules grisés ({nGris})</label>}
           <StkExportBar disabled={!filtered.length} onXlsx={() => exp("x")} onPdf={() => exp("p")} />
         </div>
+        {(nRec > 0 || nGris > 0) && <div className="text-xs text-slate-600 mb-2" data-testid="mentions-mmte">D'après MMTE : {nRec > 0 && <b className="text-amber-800">{nRec} constat(s) de réception non fait(s)</b>}{nRec > 0 && nGris > 0 && " · "}{nGris > 0 && <b>{nGris} grisé(s) : absents du fichier du parc, sortie non constatée dans MMTE</b>}. Ils restent comptés dans le stock.</div>}
         {!data && !atDate ? <StkLoading /> : <StkTable columns={stkCols(cfg, ref, { entree: true })} rows={filtered} onRow={(r) => openVehicle({ id: r.vehicle_id })} empty={rows.length ? "Aucun véhicule dans cette catégorie." : "Aucun véhicule : importez le premier fichier de stock de ce parc."} />}
       </StkCard>}
     {askDate && <StkAtDateModal parcId={parcId} lastImport={data && data.lastImport} onClose={() => setAskDate(false)} onImport={() => { setAskDate(false); go("import", { parc: info.parc }); }} onResult={(r) => { setAskDate(false); setAtDate(r); setTab("tous"); }} />}

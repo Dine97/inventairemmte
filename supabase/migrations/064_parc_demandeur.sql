@@ -1,0 +1,12 @@
+-- 6.54 (appliquée en base) : véhicule enlevé du PTU avec demande de transfert = au stock du parc demandeur ; grisé si absent du fichier du parc
+alter table stays add column if not exists reception_attendue_depuis date, add column if not exists absent_fichier_du date, add column if not exists absent_fichier_n int not null default 0;
+-- v_stays : + reception_attendue_depuis, absent_fichier_du, absent_fichier_n
+-- stock_parc_de_nom(nom MMTE) → notre parc (registres MMTE rattachés, sinon nom) ; stock_mmte_lieu(mmte) → parc où MMTE place le véhicule
+--   (reçu par un parc sans enlèvement exploitant après, ou enlevé du PTU avec demande de transfert : réception attendue)
+-- stock_reception_placer(chassis[]) : entrée au parc demandeur à la date du constat d'enlèvement PTU, mention « réception non faite »,
+--   retirée au constat de réception ; passage à un autre parc s'il le réceptionne ; remise au stock (grisée) si un import l'avait sorti. Appelée par stock_ptu_resoudre.
+-- stock_apply_import : un véhicule présent d'après MMTE dans ce parc n'est pas sorti par son absence du fichier : absent_fichier_du / absent_fichier_n ; remis à zéro s'il revient.
+-- stock_preview_import : « sorties » sans ces véhicules, liste « gardes_mmte ».
+-- stock_ptu_vehicules / stock_ptu_manifestes : placé au parc demandeur = « Parti en parc » (réception non faite).
+-- stock_dash_flags() : par parc, réceptions non faites et grisés ; stock_alertes : liste « absents_fichier ».
+-- Exécution du 14/12/2026 : 139 véhicules placés au parc demandeur (154 avec mention « réception non faite »).
