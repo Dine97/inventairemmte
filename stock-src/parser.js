@@ -364,15 +364,55 @@ function stkReadSheet(rows, headerRow, map, sheetName) {
   return { rows: out, grouped, anomalies, skipped };
 }
 
+// Une même feuille peut contenir plusieurs tableaux l'un sous l'autre (ex. « STOCK VÉHICULES EXISTANT », « ENTRÉES VÉHICULES DU … »,
+// « SORTIES VÉHICULES … »), chacun avec son titre et son en-tête. On découpe la feuille en blocs, lus chacun avec son rôle.
+const STK_BLOCK_LABEL = { stock: "Stock", entrees: "Entrées", sorties: "Sorties" };
+function stkSplitBlocks(rows, synonyms) {
+  const h0 = stkFindHeader(rows, synonyms);
+  if (h0 < 0) return [{ rows }];
+  const sig = (r) => (r || []).map((c) => stkNorm(c)).filter(Boolean).join("|");
+  const hs = sig(rows[h0]);
+  if (!hs) return [{ rows }];
+  const titleAbove = (h, min) => { // titre (Stock / Entrées / Sorties) dans les 6 lignes au-dessus d'un en-tête
+    for (let i = h - 1; i >= Math.max(min, h - 6); i--) {
+      const cells = (rows[i] || []).map(stkText).filter((t) => t && isNaN(Number(t)));
+      const role = cells.map((t) => stkRoleOfText(stkNorm(t))).find(Boolean);
+      if (role) return { row: i, role };
+    }
+    return null;
+  };
+  const cuts = [];
+  for (let i = h0 + 1; i < rows.length; i++) {
+    if (sig(rows[i]) !== hs) continue;
+    const t = titleAbove(i, h0 + 1);
+    if (t) cuts.push(t);
+  }
+  if (!cuts.length) return [{ rows }];
+  const first = titleAbove(h0, 0);
+  const blocks = [{ start: 0, role: first ? first.role : "stock" }].concat(cuts.map((c) => ({ start: c.row, role: c.role })));
+  const seen = {};
+  return blocks.map((b, k) => {
+    const end = k + 1 < blocks.length ? blocks[k + 1].start : rows.length;
+    const part = rows.slice(b.start, end);
+    part.offset = (rows.offset || 0) + b.start;
+    seen[b.role] = (seen[b.role] || 0) + 1;
+    const label = STK_BLOCK_LABEL[b.role] + (seen[b.role] > 1 ? ` ${seen[b.role]}` : "");
+    return { rows: part, label };
+  });
+}
 // Point d'entrée : analyse d'un classeur complet
 // opts: { synonyms: [{field,synonym}], template: {signature, mapping, header_row, sheet} }
 function stkParseWorkbook(wb, opts) {
   opts = opts || {};
   const synonyms = stkBuildSynonyms(opts.synonyms);
   const sheets = [];
+  const parts = [];
   wb.SheetNames.forEach((name) => {
     const rows = stkSheetRows(wb.Sheets[name]);
     if (!rows.length) return;
+    stkSplitBlocks(rows, synonyms).forEach((bk) => parts.push({ name: bk.label ? `${name} · ${bk.label}` : name, base: name, rows: bk.rows }));
+  });
+  parts.forEach(({ name, base, rows }) => {
     let headerRow = stkFindHeader(rows, synonyms);
     if (headerRow < 0 && !(opts.forced && opts.forced[name] && opts.forced[name].header_row != null)) return;
     if (headerRow < 0) headerRow = 0;
@@ -391,7 +431,7 @@ function stkParseWorkbook(wb, opts) {
     else map = stkAutoMapping(header, rows.slice(headerRow + 1), synonyms);
     if (map.chassis == null) return;
     map = Object.fromEntries(Object.entries(map).filter(([k, v]) => k !== "ignore" && v != null));
-    const fileName = (opts.fileOf && opts.fileOf[name]) || opts.fileName || "";
+    const fileName = (opts.fileOf && (opts.fileOf[name] || opts.fileOf[base])) || opts.fileName || "";
     const auto = stkSheetRole(rows, headerRow, name, header, map, fileName);
     const forcedRole = opts.roles && opts.roles[name];
     const role = forcedRole || auto.role;

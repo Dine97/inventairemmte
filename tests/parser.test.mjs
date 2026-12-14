@@ -85,3 +85,31 @@ test("normalisation du châssis et des dates", () => {
   assert.equal(stkParseDate("15/02/2026").iso, "2026-02-15");
   assert.equal(stkParseDate("2026-02-15").iso, "2026-02-15");
 });
+
+// Une seule feuille avec plusieurs tableaux (stock, entrées, sorties) l'un sous l'autre (ex. parc MICHA)
+const HB = ["N° Manifeste", "Nom Navire", "Arrivée", "BL", "Marque / Model / Année", "Chassis"];
+const ligne = (v) => ["M1", "NAVIRE", new Date(2026, 10, 2), "BL1", "TOYOTA COROLLA 2010", v];
+test("feuille unique : stock, entrées et sorties découpés en blocs", () => {
+  const p = stkParseWorkbook(book({ Sheet1: [
+    ["STOCK DE VEHICULES DU PARC", null, "Date Début :"], [], ["STOCK VEHICULES EXISTANT AU 13/12/2026", null, null, "Nbre Total :", 3], [], HB,
+    ligne(VIN[0]), ligne(VIN[1]), ligne(VIN[2]), [], [],
+    ["ENTREES VEHICULES DU 07/12/2026 AU 13/12/2026", null, null, "Nbre Total :", 1], [], HB, ligne(VIN[2]), [], [],
+    ["SORTIES VEHICULES 07/12/2026 AU 13/12/2026", null, null, "Nbre Total :", 1], [], HB, ligne(VIN[3])
+  ] }));
+  assert.deepEqual(p.sheets.map((s) => [s.name, s.role, s.rows.length]), [["Sheet1 · Stock", "stock", 3], ["Sheet1 · Entrées", "entrees", 1], ["Sheet1 · Sorties", "sorties", 1]]);
+  assert.equal(p.duplicates.length, 0);
+  assert.deepEqual(p.declSorties, [VIN[3]]);
+  assert.equal(p.sheets[2].declared.total, 1);
+});
+test("feuille unique : entrées et sorties seulement (sans stock)", () => {
+  const p = stkParseWorkbook(book({ F: [
+    ["ENTREES VEHICULES DU 07/12/2026"], HB, ligne(VIN[0]), ligne(VIN[1]), [],
+    ["SORTIES VEHICULES DU 07/12/2026"], HB, ligne(VIN[2])
+  ] }));
+  assert.deepEqual(p.sheets.map((s) => [s.role, s.rows.length]), [["entrees", 2], ["sorties", 1]]);
+  assert.equal(p.sheets.filter((s) => s.role === "stock").length, 0);
+});
+test("en-tête répété sans titre (pages) : pas de découpage", () => {
+  const p = stkParseWorkbook(book({ Stock: [HB, ligne(VIN[0]), ligne(VIN[1]), [], HB, ligne(VIN[2])] }));
+  assert.deepEqual(p.sheets.map((s) => [s.name, s.role, s.rows.length]), [["Stock", "stock", 3]]);
+});
