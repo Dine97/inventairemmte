@@ -10,3 +10,4 @@ alter table stays add column if not exists reception_attendue_depuis date, add c
 -- stock_ptu_vehicules / stock_ptu_manifestes : placé au parc demandeur = « Parti en parc » (réception non faite).
 -- stock_dash_flags() : par parc, réceptions non faites et grisés ; stock_alertes : liste « absents_fichier ».
 -- Exécution du 14/12/2026 : 139 véhicules placés au parc demandeur (154 avec mention « réception non faite »).
+-- 6.54.1 : stock_preview_import — contrôle MMTE (« gardes_mmte ») limité aux seuls véhicules absents du fichier (15–34 s → 5 s sur BALLA SEKANDJI).
