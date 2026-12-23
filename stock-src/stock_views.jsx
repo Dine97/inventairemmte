@@ -95,6 +95,7 @@ function StkApp({ parcsList, isAdmin, section, setSection, userName }) {
     </div>
     {vehicle && <StkVehicleModal key={JSON.stringify(vehicle)} target={vehicle} onClose={() => setVehicle(null)} />}
     {toast && <div className="mmte-toast no-print" role="status">{toast}</div>}
+    <StkVisionneuseHost />
   </StkCtx.Provider>;
 }
 
@@ -835,7 +836,9 @@ function StkImportDetail({ imp, onClose, onChanged }) {
     const cols = stkExportCols(cfg, imp.stock_date);
     k === "x" ? stkExportXlsx(`Import_${imp.parcs && imp.parcs.name}_${imp.stock_date}_${tab}`, title, meta, cols, rows) : stkPrintPdf(title, meta, cols.filter((c) => !["Manifeste / ATP", "N° BL", "Jours restants"].includes(c.h)), rows);
   };
-  return <StkModal wide title={`Import du ${stkFmt(imp.stock_date)} · ${imp.parcs && imp.parcs.name}`} onClose={onClose} footer={<>{isAdmin && imp.status === "valide" && <StkBtn small kind="danger" onClick={cancel}><RotateCcw size={14} /> Annuler cet import</StkBtn>}{isAdmin && imp.status === "annule" && <StkBtn small onClick={restore}><RotateCcw size={14} /> Réactiver cet import</StkBtn>}<StkBtn small kind="primary" onClick={onClose}>Fermer</StkBtn></>}>
+  const [ouv, setOuv] = useState(false);
+  const ouvrir = async () => { setOuv(true); try { await stkOuvrirImport({ ...imp, parcs: imp.parcs || (d && d.import && d.import.parcs) }); } catch (e) { alert(stkErrText(e)); } setOuv(false); };
+  return <StkModal wide title={`Import du ${stkFmt(imp.stock_date)} · ${imp.parcs && imp.parcs.name}`} onClose={onClose} footer={<>{isAdmin && <StkBtn small disabled={ouv} onClick={ouvrir} data-testid="import-ouvrir-fichier"><Eye size={14} /> {ouv ? "Ouverture…" : "Ouvrir le fichier"}</StkBtn>}{isAdmin && imp.status === "valide" && <StkBtn small kind="danger" onClick={cancel}><RotateCcw size={14} /> Annuler cet import</StkBtn>}{isAdmin && imp.status === "annule" && <StkBtn small onClick={restore}><RotateCcw size={14} /> Réactiver cet import</StkBtn>}<StkBtn small kind="primary" onClick={onClose}>Fermer</StkBtn></>}>
     <div className="space-y-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
         {[["Fichier", imp.file_name], ["Onglets", (imp.sheets || []).join(", ")], ["Châssis lus", imp.nb_chassis], ["Importé par", `${imp.created_by_name || ""} le ${stkFmtTs(imp.created_at)}`], ["Entrées", imp.is_initial ? "Stock initial" : imp.nb_entrees], ["Sorties", imp.nb_sorties], ["Transferts sortants", imp.nb_transferts], ["État", imp.status === "annule" ? `Annulé par ${imp.cancelled_by} : ${imp.cancel_reason}` : "Validé"]].map(([l, v]) => <div key={l} className="bg-white rounded-xl border border-slate-200 px-3 py-2"><div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">{l}</div><div className="font-semibold text-[#0B1F38] break-words">{String(v == null ? "" : v)}</div></div>)}

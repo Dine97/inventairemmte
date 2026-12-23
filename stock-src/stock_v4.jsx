@@ -266,6 +266,7 @@ function StkBulkImport() {
           const applied = { rows: [].concat(...ap.map((a) => a.rows)).filter((r) => (seen.has(r.chassis) ? false : seen.add(r.chassis))), anomalies: [].concat(...ap.map((a) => a.anomalies || [])), aliases: [].concat(...ap.map((a) => a.aliases || [])) };
           res = await stkImportEtapes(stkCommitPayload({ parsed: parsedG, parcName, date: d, file: fileInfo, comment: g.length > 1 ? `Import groupé (${g.length} fichiers réunis)` : "Import groupé", forced: {}, synonyms: R.synonyms, applied }), (e) => g.forEach((it) => upd(it.id, { etapes: e })));
         }
+        if (res && res.import_id) stkGarderOriginaux(res.import_id, g.map((it) => it.file)); // 6.55 : fichiers d'origine conservés
         g.forEach((it, i) => upd(it.id, { status: "ok", result: i === 0 ? res : { ...res, follower: true } }));
       } catch (e) { g.forEach((it) => upd(it.id, { status: "echec", err: stkErrText(e) })); }
     }

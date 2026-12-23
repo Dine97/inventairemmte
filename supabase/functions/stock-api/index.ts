@@ -817,6 +817,38 @@ const actions: Record<string, (p: any, who: Who) => Promise<unknown>> = {
     return { import: imp, entrees, sorties };
   },
 
+  // 6.55 : fichiers d'origine d'un import, conservés pour être rouverts (lecture réservée aux administrateurs)
+  async import_file_save(p, who) {
+    await can(who, "importer");
+    const id = Number(p.import_id);
+    if (!id || !p.b64) throw new ApiError("FICHIER_MANQUANT");
+    if (String(p.b64).length > 12 * 1024 * 1024) throw new ApiError("FICHIER_TROP_GROS");
+    const bin = Uint8Array.from(atob(String(p.b64)), (c) => c.charCodeAt(0));
+    if (bin.length > 8 * 1024 * 1024) throw new ApiError("FICHIER_TROP_GROS");
+    const imp = must(await sb.from("imports").select("id").eq("id", id).maybeSingle());
+    if (!imp) throw new ApiError("IMPORT_INTROUVABLE", 404);
+    const safe = String(p.name || "fichier").normalize("NFKD").replace(/[^\w.\-]+/g, "_").slice(-80);
+    const path = `${id}/${Date.now()}_${safe}`;
+    const up = await sb.storage.from("imports").upload(path, bin, { contentType: fileType(p.name) || "application/octet-stream", upsert: false });
+    if (up.error) throw new ApiError("ENVOI_FICHIER_IMPOSSIBLE", 500);
+    const file = { path, name: String(p.name || safe).slice(0, 200), size: bin.length, at: new Date().toISOString(), by: who.name };
+    must(await sb.rpc("stock_import_add_file", { p_id: id, p_file: file }));
+    return file;
+  },
+  async import_files(p, who) {
+    adminOnly(who);
+    const imp = must(await sb.from("imports").select("id,files").eq("id", Number(p.id)).maybeSingle()) as any;
+    if (!imp) throw new ApiError("IMPORT_INTROUVABLE", 404);
+    const files = [];
+    for (const f of (imp.files || [])) {
+      const r = await sb.storage.from("imports").createSignedUrl(String(f.path), 600);
+      files.push({ ...f, url: r.error ? null : r.data.signedUrl });
+    }
+    let rows: any[] = [];
+    if (!files.length) rows = (await fetchAll(() => sb.from("import_rows").select("row").eq("import_id", Number(p.id)))).map((x: any) => x.row);
+    return { files, rows };
+  },
+
   async cancel_import(p, who) {
     adminOnly(who);
     if (!p.reason) throw new ApiError("MOTIF_OBLIGATOIRE");

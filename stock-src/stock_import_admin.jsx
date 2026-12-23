@@ -119,6 +119,7 @@ function StkImport({ preset }) {
       const pl = stkCommitPayload({ parsed, parcName: parc, date, file, comment, forced, synonyms: tpl.synonyms, applied });
       if (ctrl) pl.anomalies = (pl.anomalies || []).concat([{ code: "controle_mmte", niveau: "info", texte: stkCtrlResume(ctrl), items: [] }]);
       const res = await stkImportEtapes(pl, setEtapes);
+      if (res && res.import_id) stkGarderOriginaux(res.import_id, files); // 6.55 : fichiers d'origine conservés (rouvrables depuis l'historique)
       setResult(res); setBusy(""); setEtapes(null); if (typeof stkSpecsKick === "function") stkSpecsKick();
       reloadDash();
     } catch (e) { setBusy(""); setEtapes(null); setErr(stkErrText(e)); }
@@ -157,6 +158,7 @@ function StkImport({ preset }) {
           <button type="button" disabled={!!busy} title="Retirer ce fichier" className="w-5 h-5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-700" onClick={() => onFile(files.filter((_, j) => j !== i), true)}>×</button>
         </span>)}
         <button type="button" disabled={!!busy} className="text-xs underline text-slate-500" onClick={() => onFile([], true)}>Tout retirer</button>
+        {wb && <StkBtn small disabled={!!busy} onClick={() => stkVoir({ titre: files.length > 1 ? `${files.length} fichiers · ${parc || "parc à choisir"}` : file.name, sous: `Tel que lu par l'outil${parc ? ` pour ${parc.toUpperCase()}` : ""} · stock du ${stkFmt(date)}`, feuilles: stkFeuillesImport(wb, parsed) })} data-testid="import-ouvrir"><Eye size={14} /> Ouvrir {files.length > 1 ? "les fichiers" : "le fichier"}</StkBtn>}
       </div>}
       {etapes ? <StkImportEtapes e={etapes} /> : busy && <StkMsg tone="info">{busy}{prog && <div className="mt-2"><StkProgressBar p={prog} size={file && file.size} /></div>}</StkMsg>}
       {err && <StkMsg tone="err">{err}</StkMsg>}

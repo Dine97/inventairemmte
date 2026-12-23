@@ -56,7 +56,10 @@ function stkExportBook(fileName, sheets) {
     ws["!cols"] = sh.columns.map((c) => ({ wch: c.w || 16 }));
     XLSX.utils.book_append_sheet(wb, ws, sh.name.slice(0, 31));
   });
-  XLSX.writeFile(wb, fileName.replace(/[\\/:*?"<>|]+/g, "_") + ".xlsx");
+  const nom = fileName.replace(/[\\/:*?"<>|]+/g, "_") + ".xlsx";
+  const ap = stkApercuPris();
+  if (ap) return stkVoir({ titre: nom, sous: `Aperçu de l'export Excel · ${sheets.length} onglet(s)`, feuilles: stkFeuillesDuClasseur(wb), onTelecharger: () => XLSX.writeFile(wb, nom), libTelecharger: "Télécharger Excel", onPdf: ap.onPdf });
+  XLSX.writeFile(wb, nom);
 }
 
 // Choix d'une semaine : flèches ‹ › et calendrier

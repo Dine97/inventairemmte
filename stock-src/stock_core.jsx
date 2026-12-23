@@ -68,10 +68,14 @@ function stkExportXlsx(fileName, title, meta, columns, rows) {
   ws["!cols"] = columns.map((c) => ({ wch: c.w || 16 }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Liste");
-  XLSX.writeFile(wb, fileName.replace(/[\\/:*?"<>|]+/g, "_") + ".xlsx");
+  const nom = fileName.replace(/[\\/:*?"<>|]+/g, "_") + ".xlsx";
+  const ap = stkApercuPris();
+  if (ap) return stkVoir({ titre: nom, sous: `Aperçu de l'export Excel · ${rows.length} ligne(s)`, feuilles: stkFeuillesDuClasseur(wb).map((f) => ({ ...f, marks: { [meta.length + 3]: "entete" } })), onTelecharger: () => XLSX.writeFile(wb, nom), libTelecharger: "Télécharger Excel", onPdf: ap.onPdf });
+  XLSX.writeFile(wb, nom);
 }
 function stkEsc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function stkPrintPdf(title, meta, columns, rows, landscape) {
+  const ap = stkApercuPris();
   const head = `<div class="sp-head"><img src="${LOGO_BC}" alt="Bénin Control"><div class="sp-t"><div class="sp-k">Bénin Control · MAD-MAE · Suivi des stocks MAD ROULANTS</div><h1>${stkEsc(title)}</h1>${meta.map((m) => `<div class="sp-m">${stkEsc(m)}</div>`).join("")}</div><img src="${LOGO_DOUANES}" alt="Douanes Béninoises"></div>`;
   const table = `<table><thead><tr><th>N°</th>${columns.map((c) => `<th>${stkEsc(c.h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td>${columns.map((c) => `<td>${stkEsc(c.p ? c.p(r) : c.x ? c.x(r) : r[c.k])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   const foot = `<div class="sp-f">Édité le ${new Date().toLocaleDateString("fr-FR")} à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} — ${rows.length} ligne(s)</div>`;
@@ -87,6 +91,9 @@ function stkPrintPdf(title, meta, columns, rows, landscape) {
 #stk-print td{border-bottom:1px solid #DCE6F1;padding:3px 5px;vertical-align:top}
 #stk-print tr:nth-child(even) td{background:#F4F8FC}
 #stk-print .sp-f{margin-top:10px;font-size:8pt;color:#5B6F86;text-align:right}`;
+  if (ap) return stkVoir({ titre: title, sous: `Aperçu du PDF · ${rows.length} ligne(s) · A4 ${landscape === false ? "portrait" : "paysage"}`,
+    html: `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#E9EEF4}.pg{background:#fff;box-sizing:border-box;width:${landscape === false ? "210mm" : "297mm"};max-width:calc(100% - 24px);margin:16px auto;padding:12mm;box-shadow:0 2px 10px rgba(11,31,56,.15)}</style><style>${css}</style></head><body><div class="pg"><div id="stk-print">${head}${table}${foot}</div></div></body></html>`,
+    onImprimer: () => stkPrintPdf(title, meta, columns, rows, landscape) });
   const old = document.getElementById("stk-print"); if (old) old.remove();
   const oldSt = document.getElementById("stk-print-style"); if (oldSt) oldSt.remove();
   const host = document.createElement("div");
@@ -256,6 +263,7 @@ function stkFilterRows(rows, q) {
 }
 function StkExportBar({ onXlsx, onPdf, disabled }) {
   return <div className="flex gap-2">
+    <StkBtn small disabled={disabled} onClick={() => stkApercu(onXlsx, onPdf)} data-testid="export-apercu"><Eye size={15} /> Aperçu</StkBtn>
     <StkBtn small disabled={disabled} onClick={onXlsx}><Download size={15} /> Excel</StkBtn>
     <StkBtn small disabled={disabled} onClick={onPdf}><Printer size={15} /> PDF</StkBtn>
   </div>;
